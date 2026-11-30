@@ -9,6 +9,12 @@ protocol TripBackend: Sendable {
     /// linked to the Apple ID so its trips carry over; if that Apple ID already has an account,
     /// this signs into that one instead. `name` is saved only for a brand-new profile.
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws -> Member
+    /// The Google sign-in page to show. With `linking`, and a session on this phone, Google is
+    /// attached to that (anonymous) account so its trips carry over.
+    func googleAuthorizeURL(challenge: String, redirect: URL, linking: Bool) async throws -> URL
+    /// Finishes a Google sign-in with the code Supabase redirected back with. `name` is saved
+    /// only for a brand-new profile (Google's own name is the fallback).
+    func signInWithGoogle(code: String, verifier: String, name: String?) async throws -> Member
     /// Your identity if this phone is already signed in and has a profile; `nil` otherwise.
     func restore() async throws -> Member?
     /// Ends this phone's session on the server (best effort) and forgets it here.

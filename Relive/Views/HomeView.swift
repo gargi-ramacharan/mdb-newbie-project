@@ -116,11 +116,14 @@ struct HomeView: View {
         HStack {
             Menu {
                 if let me = store.me {
-                    Section(store.isSignedInWithApple ? "Signed in with Apple as \(me.name)" : "Signed in as \(me.name)") {
-                        if store.hasBackend && !store.isSignedInWithApple {
+                    Section(signedInTitle(me.name)) {
+                        if store.hasBackend && !store.isSignedIn {
                             // Keeps this account's trips and makes it work on your other devices.
                             Button("Sign in with Apple", systemImage: "apple.logo") {
                                 Task { await linkApple() }
+                            }
+                            Button("Sign in with Google", systemImage: "g.circle") {
+                                Task { await linkGoogle() }
                             }
                         }
                         Button("Reset sample trip", systemImage: "arrow.counterclockwise") {
@@ -244,10 +247,28 @@ struct HomeView: View {
         if !store.hasBackend {
             return "Your trips are only on this phone, so signing out deletes them."
         }
-        if store.isSignedInWithApple {
-            return "Your trips come back when you sign in with Apple again. Photos that haven't uploaded yet will be lost."
+        if store.isSignedIn {
+            return "Your trips come back when you sign in with \(store.isSignedInWithApple ? "Apple" : "Google") again. Photos that haven't uploaded yet will be lost."
         }
-        return "You haven't signed in with Apple, so you won't be able to get back into this account or its trips."
+        return "You haven't signed in with Apple or Google, so you won't be able to get back into this account or its trips."
+    }
+
+    private func signedInTitle(_ name: String) -> String {
+        if store.isSignedInWithApple { return "Signed in with Apple as \(name)" }
+        if store.isSignedInWithGoogle { return "Signed in with Google as \(name)" }
+        return "Signed in as \(name)"
+    }
+
+    /// Signs this account in with Google from the profile menu.
+    private func linkGoogle() async {
+        do {
+            try await store.signInWithGoogle(name: nil)
+        } catch {
+            guard !GoogleSignIn.wasCancelled(error) else { return }
+            store.actionProblem = error is URLError
+                ? "Couldn't reach the server. Check your connection and try again."
+                : error.localizedDescription
+        }
     }
 
     /// Signs this account in with Apple from the profile menu.

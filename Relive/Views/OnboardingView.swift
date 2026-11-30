@@ -57,13 +57,14 @@ struct OnboardingView: View {
                         .font(.footnote.weight(.semibold))
                 } else {
                     Text(store.hasBackend
-                         ? "Shown to friends on your trips. Leave it blank to use the name on your Apple account."
+                         ? "Shown to friends on your trips. Leave it blank to use the name on your Apple or Google account."
                          : "It's printed on every trip receipt you share.")
                         .font(.footnote)
                         .opacity(0.7)
                 }
                 if store.hasBackend {
                     appleButton
+                    googleButton
                     Button("Continue without an account") { start() }
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity)
@@ -110,6 +111,21 @@ struct OnboardingView: View {
         .padding(.top, 10)
     }
 
+    /// Sign in with Google, through a web sheet.
+    private var googleButton: some View {
+        Button {
+            Task { await finishGoogle() }
+        } label: {
+            Label("Continue with Google", systemImage: "g.circle.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 1.5))
+        }
+        .disabled(signingIn)
+        .padding(.top, 2)
+    }
+
     private var startButton: some View {
                 Button {
                     start()
@@ -142,6 +158,20 @@ struct OnboardingView: View {
             let chosen = trimmedName.isEmpty ? credential.name : trimmedName
             try await store.signInWithApple(idToken: credential.idToken, nonce: credential.nonce, name: chosen)
         } catch {
+            problem = error is URLError
+                ? "Couldn't reach the server. Check your connection and try again."
+                : error.localizedDescription
+        }
+    }
+
+    private func finishGoogle() async {
+        signingIn = true
+        problem = nil
+        defer { signingIn = false }
+        do {
+            try await store.signInWithGoogle(name: trimmedName.isEmpty ? nil : trimmedName)
+        } catch {
+            guard !GoogleSignIn.wasCancelled(error) else { return }
             problem = error is URLError
                 ? "Couldn't reach the server. Check your connection and try again."
                 : error.localizedDescription

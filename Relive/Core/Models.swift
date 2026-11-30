@@ -208,4 +208,6 @@ struct AppData: Codable, Sendable {
     var leftSharedTrips: Set<UUID>?
     /// True once this account is signed in with Apple (optional for older saved files).
     var signedInWithApple: Bool?
+    /// True once this account is signed in with Google (optional for older saved files).
+    var signedInWithGoogle: Bool?
 }

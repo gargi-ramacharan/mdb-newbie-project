@@ -108,6 +108,19 @@ To turn it on:
 2. In Supabase, **Authentication > Providers > Apple**: enable it and add the app's bundle id
    (`com.relive.app`, or yours) under **Client IDs**. A native-only app doesn't need the secret key.
 
+### Sign in with Google
+
+**Continue with Google** (welcome screen) and **Profile > Sign in with Google** use Supabase's OAuth
+flow in a web sheet, so there's no Google SDK to install. It behaves like Apple: an anonymous
+account keeps its trips when Google is attached, and a Google account that already exists on another
+phone takes this phone over.
+
+1. In Google Cloud Console, create an OAuth client (type **Web application**). Add Supabase's callback
+   (`https://<project ref>.supabase.co/auth/v1/callback`) as an authorized redirect URI.
+2. In Supabase, **Authentication > Providers > Google**: enable it and paste the client id and secret.
+3. In **Authentication > URL Configuration > Redirect URLs**, add `relive://auth-callback`.
+4. Make sure **Allow manual linking** is on (Apple needs it too).
+
 ### Invite links that work without the app
 
 `web/` is a tiny static site: `/join/CODE` shows the code with **Get re:live** and **Open the trip**

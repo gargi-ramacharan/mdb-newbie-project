@@ -468,6 +468,48 @@ final class TripStore {
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws {
         guard let backend else { return }
         let account = try await backend.signInWithApple(idToken: idToken, nonce: nonce, name: name)
+        adopt(account)
+        data.signedInWithApple = true
+        save()
+        await refresh()
+    }
+
+    /// True once this phone's account is signed in with Google.
+    var isSignedInWithGoogle: Bool { data.signedInWithGoogle == true }
+
+    /// True once the account is tied to Apple or Google, so it works on other devices.
+    var isSignedIn: Bool { isSignedInWithApple || isSignedInWithGoogle }
+
+    /// Signs in with Google. Like Apple: a new phone gets a profile (named from `name` or the
+    /// Google account), an existing account has Google attached and keeps its trips, and a
+    /// Google account that already has an account switches this phone to it.
+    func signInWithGoogle(name: String?) async throws {
+        guard let backend else { return }
+        let linking = data.me != nil
+        let account: Member
+        do {
+            account = try await googleSignIn(backend, name: name, linking: linking)
+        } catch GoogleSignIn.Failure.identityExists where linking {
+            account = try await googleSignIn(backend, name: name, linking: false)
+        }
+        adopt(account)
+        data.signedInWithGoogle = true
+        save()
+        await refresh()
+    }
+
+    private func googleSignIn(_ backend: TripBackend, name: String?, linking: Bool) async throws -> Member {
+        let pkce = GoogleSignIn.makePKCE()
+        let url = try await backend.googleAuthorizeURL(
+            challenge: pkce.challenge, redirect: GoogleSignIn.redirect, linking: linking
+        )
+        let callback = try await GoogleSignIn.authenticate(url)
+        let code = try GoogleSignIn.code(from: callback)
+        return try await backend.signInWithGoogle(code: code, verifier: pkce.verifier, name: name)
+    }
+
+    /// Makes `account` this phone's identity, moving any trips already here over to it.
+    private func adopt(_ account: Member) {
         if let me = data.me {
             if account.id != me.id {
                 for index in data.trips.indices {
@@ -480,9 +522,6 @@ final class TripStore {
             data.trips.append(SeedData.demoTrip(me: account))
             data.placeNames.merge(SeedData.demoPlaceNames) { _, seeded in seeded }
         }
-        data.signedInWithApple = true
-        save()
-        await refresh()
     }
 
     /// Signs out and clears everything this account left on the phone (trips, covers, downloaded
