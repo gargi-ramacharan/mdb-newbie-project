@@ -389,6 +389,169 @@ let newcomer = try await fresh.signInWithApple(idToken: "apple-jwt", nonce: "n",
 check(newcomer.id == newAppleID && newcomer.name == "Grace Hopper", "a first Apple sign-in creates the profile with Apple's name")
 check(!(String(data: Stub.requests[0].body, encoding: .utf8) ?? "").contains("link_identity"), "with no account yet, nothing is linked")
 
+print("Email and Google sign-in")
+// The worked example in RFC 7636, appendix B.
+check(PKCE.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+      "the PKCE challenge matches the spec's example")
+let verifier = PKCE.makeVerifier()
+check(verifier.count == 43 && verifier != PKCE.makeVerifier() && !verifier.contains("=") && !verifier.contains("+"),
+      "verifiers are random and URL-safe")
+
+let emailID = UUID()
+let emailStorage = MemoryStorage()
+let emailBackend = SupabaseBackend(config: config, urlSession: stubSession, storage: emailStorage)
+Stub.requests = []
+Stub.respond = { request in
+    if request.url!.path == "/auth/v1/token" { return (200, authJSON(token: "email", user: emailID)) }
+    return request.httpMethod == "GET" ? (200, #"[{"id":"\#(emailID.uuidString)","name":"Ada Lovelace"}]"#) : (201, "")
+}
+let emailUser = try await emailBackend.signIn(email: "ada@example.com", password: "hunter22")
+let passwordRequest = Stub.requests[0]
+check(passwordRequest.request.url!.query == "grant_type=password"
+      && (String(data: passwordRequest.body, encoding: .utf8) ?? "").contains(#""email":"ada@example.com""#)
+      && passwordRequest.request.value(forHTTPHeaderField: "Authorization") == nil,
+      "email sign-in asks for a password grant with the anon key")
+check(emailUser.id == emailID && emailUser.name == "Ada Lovelace" && emailStorage.session?.userID == emailID,
+      "email sign-in keeps the session and the account's existing profile")
+
+Stub.respond = { _ in (400, #"{"error_code":"invalid_credentials","msg":"Invalid login credentials"}"#) }
+do {
+    _ = try await emailBackend.signIn(email: "ada@example.com", password: "wrong")
+    check(false, "a wrong password is refused")
+} catch BackendError.http(_, let message) {
+    check(message == "Invalid login credentials", "a wrong password shows the server's reason")
+}
+
+// Sign-up with "Confirm email" on: a user comes back but no session.
+let pendingStorage = MemoryStorage()
+let pending = SupabaseBackend(config: config, urlSession: stubSession, storage: pendingStorage)
+Stub.requests = []
+Stub.respond = { _ in (200, #"{"id":"\#(UUID().uuidString)","email":"new@example.com","confirmation_sent_at":"2026-11-28T00:00:00Z"}"#) }
+let unconfirmed = try await pending.signUp(email: "new@example.com", password: "secret1", name: "Newt")
+check(unconfirmed == nil && pendingStorage.session == nil && Stub.requests.count == 1
+      && (String(data: Stub.requests[0].body, encoding: .utf8) ?? "").contains(#""name":"Newt""#),
+      "sign-up that needs email confirmation signs nobody in and sends the name along")
+
+// Sign-up with confirmation off: signed straight in, and the typed name becomes the profile.
+let newEmailID = UUID()
+Stub.requests = []
+Stub.respond = { request in
+    if request.url!.path == "/auth/v1/signup" { return (200, authJSON(token: "new", user: newEmailID)) }
+    return request.httpMethod == "GET" ? (200, "[]") : (201, "")
+}
+let signedUp = try await pending.signUp(email: "new@example.com", password: "secret1", name: "Newt")
+check(signedUp?.id == newEmailID && signedUp?.name == "Newt"
+      && Stub.requests.contains { $0.request.url!.path == "/rest/v1/profiles" },
+      "sign-up without confirmation signs in and saves the profile")
+
+let googleURL = emailBackend.authorizeURL(provider: "google", redirectTo: URL(string: "relive://auth-callback")!,
+                                          codeChallenge: "abc")!
+let googleItems = URLComponents(url: googleURL, resolvingAgainstBaseURL: false)!.queryItems!
+check(googleURL.path == "/auth/v1/authorize"
+      && googleItems.contains(URLQueryItem(name: "provider", value: "google"))
+      && googleItems.contains(URLQueryItem(name: "redirect_to", value: "relive://auth-callback"))
+      && googleItems.contains(URLQueryItem(name: "code_challenge", value: "abc"))
+      && googleItems.contains(URLQueryItem(name: "code_challenge_method", value: "s256")),
+      "the Google page carries the provider, the way back and the PKCE challenge")
+
+let googleID = UUID()
+let googleStorage = MemoryStorage()
+let google = SupabaseBackend(config: config, urlSession: stubSession, storage: googleStorage)
+Stub.requests = []
+Stub.respond = { request in
+    if request.url!.path == "/auth/v1/token" {
+        return (200, #"{"access_token":"g","refresh_token":"r-g","expires_in":3600,"user":{"id":"\#(googleID.uuidString)","user_metadata":{"full_name":"Grace Google","name":"Grace"}}}"#)
+    }
+    return request.httpMethod == "GET" ? (200, "[]") : (201, "")
+}
+let googleUser = try await google.signIn(oauthCode: "the-code", codeVerifier: "the-verifier", name: nil)
+check(Stub.requests[0].request.url!.query == "grant_type=pkce"
+      && (String(data: Stub.requests[0].body, encoding: .utf8) ?? "").contains(#""code_verifier":"the-verifier""#),
+      "the Google code is traded with the verifier")
+check(googleUser.id == googleID && googleUser.name == "Grace Google", "a new Google account takes Google's full name")
+
+print("Highlight reels")
+let demo = SeedData.demoTrip(me: me)
+let demoStops = StopClusterer.stops(from: demo.photos)
+let reel = ReelPlanner.plan(trip: demo, stops: demoStops, names: SeedData.demoPlaceNames)
+check(reel.stops.count == min(demoStops.count, ReelPlanner.maxStops), "a reel takes the busiest stops, up to the limit")
+let stopOrder = reel.stops.map { s in demoStops.firstIndex { $0.id == s.stopID }! }
+check(stopOrder == stopOrder.sorted(), "reel stops play in time order")
+check(reel.stops.allSatisfy { item in
+    let stop = demoStops.first { $0.id == item.stopID }!
+    return !item.photoIDs.isEmpty && item.photoIDs.count <= ReelPlanner.maxPhotosPerStop
+        && item.photoIDs.allSatisfy { id in stop.photos.contains { $0.id == id } }
+}, "each reel stop shows 1 to 3 of its own photos")
+
+let ana = Member(name: "Ana", copy: 1), ben = Member(name: "Ben", copy: 2)
+let busyStop = (0..<8).map { i in
+    TripPhoto(ownerID: i < 6 ? ana.id : ben.id, takenAt: t0.addingTimeInterval(Double(i) * 60), latitude: 1, longitude: 1,
+              ref: .asset("p\(i)"))
+}
+let picked = ReelPlanner.pickPhotos(busyStop)
+check(picked.count == 3 && Set(picked.map(\.ownerID)) == [ana.id, ben.id], "photo picks take turns between people")
+check(picked.map(\.takenAt) == picked.map(\.takenAt).sorted(), "picked photos play in the order they were taken")
+check(ReelPlanner.spreadOrder(5).sorted() == [0, 1, 2, 3, 4] && ReelPlanner.spreadOrder(5).prefix(2) == [0, 2],
+      "spreading starts first and middle, then covers everything")
+
+// A plan from the AI is trimmed to what the trip has.
+let realStop = demoStops[1], otherStop = demoStops[0]
+let messy = ReelPlan(
+    title: "  Lisbon days  ", subtitle: "s", stops: [
+        .init(stopID: realStop.id, photoIDs: realStop.photos.map(\.id) + [otherStop.photos[0].id, UUID()], caption: " Belém "),
+        .init(stopID: UUID(), photoIDs: [realStop.photos[0].id], caption: "made up"),
+        .init(stopID: otherStop.id, photoIDs: [UUID()], caption: "no real photos"),
+        .init(stopID: otherStop.id, photoIDs: [otherStop.photos[0].id], caption: ""),
+    ], outro: "o")
+let safe = ReelPlanner.validated(messy, stops: demoStops)
+check(safe?.title == "Lisbon days" && safe?.stops.map(\.stopID) == [otherStop.id, realStop.id],
+      "an AI plan keeps only real stops, once each, in time order")
+check(safe?.stops.last?.photoIDs.count == min(3, realStop.photos.count)
+      && safe!.stops.last!.photoIDs.allSatisfy { id in realStop.photos.contains { $0.id == id } }
+      && safe?.stops.last?.caption == "Belém",
+      "an AI plan keeps only each stop's own photos, up to 3, with tidy captions")
+check(safe?.stops.first?.caption == "Stop 1", "an empty caption falls back to the stop's number")
+check(ReelPlanner.validated(ReelPlan(title: "", subtitle: "", stops: [], outro: ""), stops: demoStops) == nil,
+      "an AI plan with nothing usable is rejected")
+
+let reelBackend = SupabaseBackend(config: config, urlSession: stubSession, storage: MemoryStorage(
+    Session(accessToken: "a", refreshToken: "r", expiresAt: Date().addingTimeInterval(3600), userID: UUID())))
+Stub.requests = []
+Stub.respond = { _ in
+    (200, #"{"title":"T","subtitle":"S","outro":"O","look":"film","pace":"ludicrous","stops":[{"stop_id":"\#(realStop.id.uuidString)","caption":"C","shots":[{"photo_id":"\#(realStop.photos[0].id.uuidString)","focus_x":0.2,"focus_y":0.3,"motion":"pan_left","transition":"teleport"},{"photo_id":"not-a-uuid","focus_x":0.5,"focus_y":0.5,"motion":"push_in","transition":"zoom"}]}]}"#)
+}
+let request = ReelRequest(tripName: "Lisbon", dates: "Nov 6", places: ["Lisbon"], people: ["Ana"], stops: [
+    .init(id: realStop.id, name: "Belém", city: "Lisbon", day: 2,
+          photos: [.init(id: realStop.photos[0].id, by: "Ana", time: "9:40 AM", image: "abc", note: nil)]),
+])
+let fromServer = try await reelBackend.planReel(request)
+check(Stub.requests[0].request.url!.path == "/functions/v1/highlight-reel"
+      && Stub.requests[0].request.value(forHTTPHeaderField: "Authorization") == "Bearer a"
+      && (String(data: Stub.requests[0].body, encoding: .utf8) ?? "").contains(#""tripName":"Lisbon""#),
+      "the reel request goes to the highlight-reel function as the signed-in user")
+check(fromServer.stops.count == 1 && fromServer.stops[0].photoIDs == [realStop.photos[0].id] && fromServer.title == "T",
+      "the server's plan decodes, dropping ids that aren't UUIDs")
+let serverShot = fromServer.stops[0].shots[0]
+check(fromServer.look == .film && serverShot.motion == .panLeft && serverShot.focusX == 0.2 && serverShot.focusY == 0.3,
+      "the AI's look, camera move and subject point come through")
+check(fromServer.pace == .medium && serverShot.transition == .crossfade,
+      "edit choices the app doesn't know fall back to its defaults")
+
+// The phone's own edit varies its cuts, and AI subject points are kept inside the photo.
+let localShots = reel.stops.flatMap(\.shots)
+check(reel.stops.allSatisfy { $0.shots.first?.transition == .crossfade }
+      && Set(localShots.map(\.transition)).count >= 3 && Set(localShots.map(\.motion)).count >= 3,
+      "without AI, each stop fades in from the map and the cuts and camera moves vary")
+var wild = reel
+wild.look = .mono
+wild.stops[0].shots[0].focusX = 7
+wild.stops[0].shots[0].focusY = -.infinity
+let tamed = ReelPlanner.validated(wild, stops: demoStops)!
+check(tamed.look == .mono && tamed.stops[0].shots[0].focusX == 1 && tamed.stops[0].shots[0].focusY == 0.5,
+      "subject points are kept inside the photo, and the look survives checking")
+check(ReelPlan.Pace.fast.photoSeconds < ReelPlan.Pace.medium.photoSeconds
+      && ReelPlan.Pace.medium.photoSeconds < ReelPlan.Pace.slow.photoSeconds, "pace changes how long photos stay")
+
 print("Owner actions")
 Stub.requests = []
 Stub.respond = { _ in (204, "") }

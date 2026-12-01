@@ -70,6 +70,18 @@ enum PhotoSaver {
         return identifier
     }
 
+    /// Saves a video file (a highlight reel) to the library.
+    static func saveVideo(_ url: URL) async throws {
+        let status = await PHPhotoLibrary.requestAuthorization(for: .addOnly)
+        guard status == .authorized || status == .limited else { throw SaveError.noAccess }
+        var identifier: String?
+        try await PHPhotoLibrary.shared().performChanges {
+            identifier = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: url)?
+                .placeholderForCreatedAsset?.localIdentifier
+        }
+        if let identifier { remember(identifier) }
+    }
+
     private static let byKeyKey = "photosSavedByKey"
 
     /// What was saved: an album photo or receipt key, to its library identifier.

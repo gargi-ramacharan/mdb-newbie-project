@@ -116,8 +116,8 @@ struct HomeView: View {
         HStack {
             Menu {
                 if let me = store.me {
-                    Section(store.isSignedInWithApple ? "Signed in with Apple as \(me.name)" : "Signed in as \(me.name)") {
-                        if store.hasBackend && !store.isSignedInWithApple {
+                    Section(store.signInMethod.map { "Signed in with \($0.label) as \(me.name)" } ?? "Signed in as \(me.name)") {
+                        if store.hasBackend && store.signInMethod == nil {
                             // Keeps this account's trips and makes it work on your other devices.
                             Button("Sign in with Apple", systemImage: "apple.logo") {
                                 Task { await linkApple() }
@@ -244,10 +244,10 @@ struct HomeView: View {
         if !store.hasBackend {
             return "Your trips are only on this phone, so signing out deletes them."
         }
-        if store.isSignedInWithApple {
-            return "Your trips come back when you sign in with Apple again. Photos that haven't uploaded yet will be lost."
+        if let method = store.signInMethod {
+            return "Your trips come back when you sign in with \(method.label) again. Photos that haven't uploaded yet will be lost."
         }
-        return "You haven't signed in with Apple, so you won't be able to get back into this account or its trips."
+        return "You haven't signed in with Apple, Google or email, so you won't be able to get back into this account or its trips."
     }
 
     /// Signs this account in with Apple from the profile menu.

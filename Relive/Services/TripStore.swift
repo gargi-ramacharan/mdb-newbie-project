@@ -296,6 +296,20 @@ final class TripStore {
     }
 
     /// The JPEG of a friend's photo: from this phone's cache if it has been seen, else downloaded.
+    /// A highlight reel's plan: AI's picks when the server can make them, otherwise the
+    /// phone's own. `makeRequest` builds what the AI sees; it loads photos, so it runs only
+    /// with a backend. Any server failure falls back quietly.
+    func reelPlan(trip: Trip, stops: [Stop],
+                  makeRequest: () async -> ReelRequest) async -> (plan: ReelPlan, byAI: Bool) {
+        let local = ReelPlanner.plan(trip: trip, stops: stops, names: placeNames)
+        guard let backend, !stops.isEmpty else { return (local, false) }
+        do {
+            let suggested = try await backend.planReel(await makeRequest())
+            if let plan = ReelPlanner.validated(suggested, stops: stops) { return (plan, true) }
+        } catch {}
+        return (local, false)
+    }
+
     func albumPhoto(path: String) async -> Data? {
         if let cached = PhotoCache.read(path) { return cached }
         guard let backend, let bytes = try? await backend.downloadPhoto(path: path) else { return nil }
@@ -457,10 +471,15 @@ final class TripStore {
         return true
     }
 
-    // MARK: Sign in with Apple
+    // MARK: Accounts
+
+    /// How this phone's account signs in; `nil` for an anonymous one that only lives here.
+    var signInMethod: SignInMethod? {
+        data.signInMethod ?? (data.signedInWithApple == true ? .apple : nil)
+    }
 
     /// True once this phone's account is signed in with Apple, so it works on other devices.
-    var isSignedInWithApple: Bool { data.signedInWithApple == true }
+    var isSignedInWithApple: Bool { signInMethod == .apple }
 
     /// Signs in with Apple. On first launch this creates your profile (using the name Apple
     /// shares, or `name`); later it attaches Apple to the account you already have. If that
@@ -468,6 +487,54 @@ final class TripStore {
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws {
         guard let backend else { return }
         let account = try await backend.signInWithApple(idToken: idToken, nonce: nonce, name: name)
+        data.signedInWithApple = true
+        await useAccount(account, method: .apple)
+    }
+
+    /// Signs into an existing email account.
+    func signIn(email: String, password: String) async throws {
+        guard let backend else { return }
+        let account = try await backend.signIn(email: email, password: password)
+        await useAccount(account, method: .email)
+    }
+
+    /// Creates an email account. False when the project wants the email confirmed first:
+    /// nothing changes here until they open the link and sign in.
+    func signUp(email: String, password: String, name: String) async throws -> Bool {
+        guard let backend else { return false }
+        guard let account = try await backend.signUp(email: email, password: password, name: name) else {
+            return false
+        }
+        await useAccount(account, method: .email)
+        return true
+    }
+
+    /// Where the app sends someone to sign in with Google, and where that page comes back to.
+    static let oauthRedirect = URL(string: "relive://auth-callback")!
+
+    /// The Google sign-in page, and the verifier `signInWithGoogle` needs when it comes back.
+    func googleSignInStart() -> (url: URL, verifier: String)? {
+        let verifier = PKCE.makeVerifier()
+        guard let url = backend?.authorizeURL(provider: "google", redirectTo: Self.oauthRedirect,
+                                               codeChallenge: PKCE.challenge(for: verifier)) else { return nil }
+        return (url, verifier)
+    }
+
+    /// Finishes a Google sign-in from the URL the sign-in page came back with.
+    func signInWithGoogle(callback: URL, verifier: String, name: String?) async throws {
+        guard let backend else { return }
+        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func item(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        guard let code = item("code") else {
+            throw BackendError.http(status: 400, message: item("error_description") ?? "Google sign-in didn't finish.")
+        }
+        let account = try await backend.signIn(oauthCode: code, codeVerifier: verifier, name: name)
+        await useAccount(account, method: .google)
+    }
+
+    /// Makes `account` this phone's identity. On first launch that's a new profile with the
+    /// sample trip; otherwise your trips here move over to it.
+    private func useAccount(_ account: Member, method: SignInMethod) async {
         if let me = data.me {
             if account.id != me.id {
                 for index in data.trips.indices {
@@ -480,7 +547,7 @@ final class TripStore {
             data.trips.append(SeedData.demoTrip(me: account))
             data.placeNames.merge(SeedData.demoPlaceNames) { _, seeded in seeded }
         }
-        data.signedInWithApple = true
+        data.signInMethod = method
         save()
         await refresh()
     }

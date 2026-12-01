@@ -36,6 +36,41 @@ simulator doesn't need either.
   spot furthest from the first stop) and spot-to-spot distance, on a receipt card you can share
   as an image.
 
+- **Highlight reel.** Recap > Play highlight reel plays a ~45-second vertical video of the trip:
+  the title over a satellite map of the route, then for each stop the path drawing in and up to
+  three of its photos with the stop's name, who took each one and when, then a closing card with
+  the trip's numbers. Photos cut with cross-fades, slides, zooms, whips or flashes, with a slow
+  camera move on each (push in, pull out, pan), and a colour look over them all (natural, warm,
+  film, vivid, cool or black and white, made with Core Image filters in `ReelLooks.swift`).
+  Tap to pause. **Save video** writes a 1080 x 1920 MP4 (no sound) to Photos,
+  and **Share** sends it. The same drawing code (`Relive/Views/Reel/ReelRenderer.swift`) runs
+  the player and the export, so the video matches what played.
+
+### Highlight reels with OpenAI
+
+With a backend, the app first asks the `highlight-reel` Edge Function to edit the reel: it sends
+the busiest stops and small (384 px) copies of a few photos from each, and OpenAI picks the stops
+and photos, writes the title, captions and closing line, and directs the edit: the colour look,
+the pace, and for each photo where its subject is (so the crop keeps it in frame), a camera move
+and the transition into it. The app renders the video from that plan; the photos themselves
+aren't changed by AI. The player then shows **Edited by AI**. If the function isn't deployed, fails or returns anything odd, the app plans the reel on the
+phone instead (busiest stops, photos spread across the people who took them, captioned with the
+place's name, natural colours, with the cuts and camera moves taking turns). AI picks are checked against the trip before playing (`ReelPlanner.validated`).
+
+Signed-in users only, and the OpenAI key stays in Supabase's secrets, never in the app:
+
+    supabase secrets set OPENAI_API_KEY=sk-... --project-ref <project ref>
+    supabase functions deploy highlight-reel --project-ref <project ref>
+
+Set `OPENAI_MODEL` the same way to use a model other than the default in
+`supabase/functions/highlight-reel/index.ts`. Each reel is one OpenAI request with up to 60 small
+photos.
+
+To go through an OpenAI-compatible router (Token Router, OpenRouter, ...) instead of OpenAI
+directly, set `OPENAI_API_KEY` to the router's key, `OPENAI_BASE_URL` to its address (usually
+ending in `/v1`), and `OPENAI_MODEL` to the model name as the router writes it (often
+`openai/<model>`). The model needs to accept images and JSON-schema output.
+
 ## Backend (Supabase)
 
 The app talks to Supabase over plain HTTPS (`Relive/Backend`, no packages to install). Until you
@@ -108,6 +143,30 @@ To turn it on:
 2. In Supabase, **Authentication > Providers > Apple**: enable it and add the app's bundle id
    (`com.relive.app`, or yours) under **Client IDs**. A native-only app doesn't need the secret key.
 
+### Accounts: Google, and email and password
+
+The first screen also has **Google** and **Email** buttons. Signing in this way gives you an
+account you can get back into on any phone. Unlike Apple, they don't upgrade this phone's
+anonymous account: they sign into (or create) a separate one.
+
+- **Google** opens Google's sign-in page in a private browser sheet, through Supabase. It comes back
+  to `relive://auth-callback` with a one-time code, which the app trades for a session using
+  PKCE (`Relive/Backend/PKCE.swift`), so the code is useless to anyone who intercepts it. A new
+  account takes the name typed on the first screen, or the one on the Google account.
+- **Email** opens a sheet to sign in or create an account (name, email, and a password of at least
+  6 characters).
+
+To turn them on, in Supabase:
+
+1. **Authentication > URL Configuration**: add `relive://auth-callback` under **Redirect URLs**.
+   Without it, Google sign-in comes back to the project's Site URL instead of the app.
+2. **Authentication > Providers > Google**: enable it with a **Web application** OAuth client from
+   Google Cloud (Google Auth Platform > Clients). Paste its client ID and secret into Supabase, and
+   add `https://<your-project>.supabase.co/auth/v1/callback` to the client's **Authorized redirect URIs**.
+3. **Authentication > Providers > Email** is on by default. With **Confirm email** on, a new account
+   has to open the link in its email before it can sign in, and the link goes to the Site URL. For the
+   prototype it's simplest to turn **Confirm email** off.
+
 ### Invite links that work without the app
 
 `web/` is a tiny static site: `/join/CODE` shows the code with **Get re:live** and **Open the trip**
@@ -158,7 +217,7 @@ connection. Press and hold a card to delete a trip you own, or leave one you don
 
 - `Relive/Core` — models, stop clustering, recap stats, seed data. No UI imports.
 - `Relive/Services` — local storage, camera-roll scanning, reverse geocoding, and `TripStore`, which ties them to the backend.
-- `Relive/Backend` — the Supabase client, its wire format, and the photo cache. Foundation only.
+- `Relive/Backend` — the Supabase client, its wire format, the photo cache, and PKCE for web sign-in. Foundation and CryptoKit only.
 - `Relive/Views` — the screens.
 - `supabase/migrations` — the database schema and security policies.
 - `web` — the invite-link site and the file that lets iOS open invite links in the app.

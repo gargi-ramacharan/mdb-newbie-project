@@ -9,6 +9,17 @@ protocol TripBackend: Sendable {
     /// linked to the Apple ID so its trips carry over; if that Apple ID already has an account,
     /// this signs into that one instead. `name` is saved only for a brand-new profile.
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws -> Member
+    /// Signs into an existing email account.
+    func signIn(email: String, password: String) async throws -> Member
+    /// Creates an email account and signs in. `nil` when the project asks new accounts to
+    /// confirm their email first: they sign in after opening the link.
+    func signUp(email: String, password: String, name: String) async throws -> Member?
+    /// The page that starts a web sign-in with `provider` ("google"). It comes back to
+    /// `redirectTo` with a one-time code for `signIn(oauthCode:codeVerifier:name:)`.
+    func authorizeURL(provider: String, redirectTo: URL, codeChallenge: String) -> URL?
+    /// Finishes a web sign-in. `name` is saved only for a brand-new profile; without one, the
+    /// name the provider shares is used.
+    func signIn(oauthCode: String, codeVerifier: String, name: String?) async throws -> Member
     /// Your identity if this phone is already signed in and has a profile; `nil` otherwise.
     func restore() async throws -> Member?
     /// Ends this phone's session on the server (best effort) and forgets it here.
@@ -37,6 +48,9 @@ protocol TripBackend: Sendable {
     func uploadCover(tripID: UUID, jpeg: Data) async throws -> String
     /// Deletes a file you uploaded (an old cover). Failures are ignored by callers.
     func deleteFile(path: String) async throws
+    /// Asks the server's AI to pick a highlight reel's stops and photos and write its words.
+    /// Callers check the result with `ReelPlanner.validated` and fall back to their own plan.
+    func planReel(_ request: ReelRequest) async throws -> ReelPlan
 }
 
 enum BackendError: LocalizedError, Equatable {

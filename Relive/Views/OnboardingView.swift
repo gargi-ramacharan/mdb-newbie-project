@@ -9,6 +9,8 @@ struct OnboardingView: View {
     /// The nonce for the Apple request in flight.
     @State private var nonce = AppleSignIn.makeNonce()
     @State private var showingCredits = false
+    @State private var showingEmail = false
+    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -57,13 +59,17 @@ struct OnboardingView: View {
                         .font(.footnote.weight(.semibold))
                 } else {
                     Text(store.hasBackend
-                         ? "Shown to friends on your trips. Leave it blank to use the name on your Apple account."
+                         ? "Shown to friends on your trips. Leave it blank to use the name on your Apple or Google account."
                          : "It's printed on every trip receipt you share.")
                         .font(.footnote)
                         .opacity(0.7)
                 }
                 if store.hasBackend {
                     appleButton
+                    HStack(spacing: 10) {
+                        outlineButton("Google") { Task { await continueWithGoogle() } }
+                        outlineButton("Email") { showingEmail = true }
+                    }
                     Button("Continue without an account") { start() }
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity)
@@ -87,6 +93,42 @@ struct OnboardingView: View {
         }
         .background(Theme.ink.ignoresSafeArea())
         .sheet(isPresented: $showingCredits) { PhotoCreditsView() }
+        .sheet(isPresented: $showingEmail) { EmailSignInView(name: trimmedName) }
+    }
+
+    /// A secondary sign-in choice, half the card wide.
+    private func outlineButton(_ title: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .padding(.vertical, 14)
+                .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 1.5))
+                .contentShape(Capsule())
+        }
+        .disabled(signingIn)
+    }
+
+    /// Sign in with Google through Supabase, in a private browser sheet that comes back to the app.
+    private func continueWithGoogle() async {
+        guard !signingIn, let start = store.googleSignInStart() else { return }
+        problem = nil
+        do {
+            let callback = try await webAuthenticationSession.authenticate(
+                using: start.url, callbackURLScheme: TripStore.oauthRedirect.scheme!,
+                preferredBrowserSession: .ephemeral
+            )
+            signingIn = true
+            defer { signingIn = false }
+            try await store.signInWithGoogle(callback: callback, verifier: start.verifier,
+                                             name: trimmedName.isEmpty ? nil : trimmedName)
+        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
+            // Closed the sheet: nothing to say.
+        } catch {
+            problem = error is URLError
+                ? "Couldn't reach the server. Check your connection and try again."
+                : error.localizedDescription
+        }
     }
 
     /// Sign in with Apple: one tap, works on every device, and shares only a name.
