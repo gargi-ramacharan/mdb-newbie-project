@@ -14,12 +14,12 @@ protocol TripBackend: Sendable {
     /// Creates an email account and signs in. `nil` when the project asks new accounts to
     /// confirm their email first: they sign in after opening the link.
     func signUp(email: String, password: String, name: String) async throws -> Member?
-    /// The page that starts a web sign-in with `provider` ("google"). It comes back to
-    /// `redirectTo` with a one-time code for `signIn(oauthCode:codeVerifier:name:)`.
-    func authorizeURL(provider: String, redirectTo: URL, codeChallenge: String) -> URL?
-    /// Finishes a web sign-in. `name` is saved only for a brand-new profile; without one, the
-    /// name the provider shares is used.
-    func signIn(oauthCode: String, codeVerifier: String, name: String?) async throws -> Member
+    /// The Google sign-in page to show. With `linking`, and a session on this phone, Google is
+    /// attached to that (anonymous) account so its trips carry over.
+    func googleAuthorizeURL(challenge: String, redirect: URL, linking: Bool) async throws -> URL
+    /// Finishes a Google sign-in with the code Supabase redirected back with. `name` is saved
+    /// only for a brand-new profile (Google's own name is the fallback).
+    func signInWithGoogle(code: String, verifier: String, name: String?) async throws -> Member
     /// Your identity if this phone is already signed in and has a profile; `nil` otherwise.
     func restore() async throws -> Member?
     /// Ends this phone's session on the server (best effort) and forgets it here.

@@ -142,8 +142,8 @@ actor SupabaseBackend: TripBackend {
         return Member(id: id, name: finalName, copy: 0)
     }
 
-    // Email and web sign-ins replace whatever session this phone had: they're for signing into
-    // an account, not for upgrading this phone's anonymous one.
+    // Email sign-ins replace whatever session this phone had: they're for signing into an
+    // account, not for upgrading this phone's anonymous one.
 
     func signIn(email: String, password: String) async throws -> Member {
         let data = try await perform(
@@ -165,27 +165,6 @@ actor SupabaseBackend: TripBackend {
         return try await adopt(data, name: name)
     }
 
-    nonisolated func authorizeURL(provider: String, redirectTo: URL, codeChallenge: String) -> URL? {
-        guard var components = URLComponents(url: config.url, resolvingAgainstBaseURL: false) else { return nil }
-        components.path = "/auth/v1/authorize"
-        components.queryItems = [
-            URLQueryItem(name: "provider", value: provider),
-            URLQueryItem(name: "redirect_to", value: redirectTo.absoluteString),
-            URLQueryItem(name: "code_challenge", value: codeChallenge),
-            URLQueryItem(name: "code_challenge_method", value: "s256"),
-        ]
-        return components.url
-    }
-
-    func signIn(oauthCode: String, codeVerifier: String, name: String?) async throws -> Member {
-        let data = try await perform(
-            "POST", "/auth/v1/token", query: [URLQueryItem(name: "grant_type", value: "pkce")],
-            body: try Wire.encoder.encode(Wire.CodeExchangeBody(auth_code: oauthCode, code_verifier: codeVerifier)),
-            contentType: "application/json", headers: [:], token: config.anonKey
-        )
-        return try await adopt(data, name: name)
-    }
-
     /// Keeps the session a sign-in returned and makes sure the account has a profile: the one it
     /// already has, or a new one named `name`, the provider's name, or "Traveler".
     private func adopt(_ data: Data, name: String?) async throws -> Member {
@@ -198,6 +177,62 @@ actor SupabaseBackend: TripBackend {
         let id = try userID()
         try await saveProfile(id: id, name: chosen)
         return Member(id: id, name: chosen, copy: 0)
+    }
+
+    func googleAuthorizeURL(challenge: String, redirect: URL, linking: Bool) async throws -> URL {
+        let query = [
+            URLQueryItem(name: "provider", value: "google"),
+            URLQueryItem(name: "redirect_to", value: redirect.absoluteString),
+            URLQueryItem(name: "code_challenge", value: challenge),
+            URLQueryItem(name: "code_challenge_method", value: "s256"),
+        ]
+        if linking && session != nil {
+            // Needs "Allow manual linking" on the project. The server answers with the URL as
+            // JSON (instead of redirecting) so the app can open it itself.
+            struct Reply: Decodable { var url: URL }
+            let data = try await send(
+                "GET", "/auth/v1/user/identities/authorize",
+                query: query + [URLQueryItem(name: "skip_http_redirect", value: "true")], contentType: nil
+            )
+            return (try decode(data) as Reply).url
+        }
+        guard var components = URLComponents(url: config.url, resolvingAgainstBaseURL: false) else {
+            throw BackendError.badResponse
+        }
+        components.path = "/auth/v1/authorize"
+        components.queryItems = query
+        guard let url = components.url else { throw BackendError.badResponse }
+        return url
+    }
+
+    func signInWithGoogle(code: String, verifier: String, name: String?) async throws -> Member {
+        let data = try await perform(
+            "POST", "/auth/v1/token", query: [URLQueryItem(name: "grant_type", value: "pkce")],
+            body: try Wire.encoder.encode(Wire.PKCETokenBody(auth_code: code, code_verifier: verifier)),
+            contentType: "application/json", headers: [:], token: config.anonKey
+        )
+        setSession(try (decode(data) as AuthResponse).session())
+        if let existing = try await restore() { return existing }
+        let id = try userID()
+        let chosen = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let finalName: String
+        if let chosen, !chosen.isEmpty {
+            finalName = chosen
+        } else {
+            finalName = await googleName() ?? "Traveler"
+        }
+        try await saveProfile(id: id, name: finalName)
+        return Member(id: id, name: finalName, copy: 0)
+    }
+
+    /// The name on the Google account, from the signed-in user's metadata.
+    private func googleName() async -> String? {
+        guard let data = try? await send("GET", "/auth/v1/user", contentType: nil),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let meta = json["user_metadata"] as? [String: Any] else { return nil }
+        let name = (meta["full_name"] as? String) ?? (meta["name"] as? String)
+        let trimmed = name?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed?.isEmpty == false ? trimmed : nil
     }
 
     private func saveProfile(id: UUID, name: String) async throws {

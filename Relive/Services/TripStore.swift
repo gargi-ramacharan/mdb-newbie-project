@@ -473,13 +473,8 @@ final class TripStore {
 
     // MARK: Accounts
 
-    /// How this phone's account signs in; `nil` for an anonymous one that only lives here.
-    var signInMethod: SignInMethod? {
-        data.signInMethod ?? (data.signedInWithApple == true ? .apple : nil)
-    }
-
     /// True once this phone's account is signed in with Apple, so it works on other devices.
-    var isSignedInWithApple: Bool { signInMethod == .apple }
+    var isSignedInWithApple: Bool { data.signedInWithApple == true }
 
     /// Signs in with Apple. On first launch this creates your profile (using the name Apple
     /// shares, or `name`); later it attaches Apple to the account you already have. If that
@@ -487,15 +482,45 @@ final class TripStore {
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws {
         guard let backend else { return }
         let account = try await backend.signInWithApple(idToken: idToken, nonce: nonce, name: name)
+        adopt(account)
         data.signedInWithApple = true
-        await useAccount(account, method: .apple)
+        save()
+        await refresh()
     }
 
-    /// Signs into an existing email account.
+    /// True once this phone's account is signed in with Google.
+    var isSignedInWithGoogle: Bool { data.signedInWithGoogle == true }
+
+    /// True once the account is tied to Apple, Google or email, so it works on other devices.
+    var isSignedIn: Bool { isSignedInWithApple || isSignedInWithGoogle || isSignedInWithEmail }
+
+    /// Signs in with Google. Like Apple: a new phone gets a profile (named from `name` or the
+    /// Google account), an existing account has Google attached and keeps its trips, and a
+    /// Google account that already has an account switches this phone to it.
+    func signInWithGoogle(name: String?) async throws {
+        guard let backend else { return }
+        let linking = data.me != nil
+        let account: Member
+        do {
+            account = try await googleSignIn(backend, name: name, linking: linking)
+        } catch GoogleSignIn.Failure.identityExists where linking {
+            account = try await googleSignIn(backend, name: name, linking: false)
+        }
+        adopt(account)
+        data.signedInWithGoogle = true
+        save()
+        await refresh()
+    }
+
+    /// True once this phone's account is signed in with email and password.
+    var isSignedInWithEmail: Bool { data.signedInWithEmail == true }
+
+    /// Signs into an existing email account. Unlike Apple and Google this doesn't attach to the
+    /// account already on this phone: it switches to the email account, moving trips here over.
     func signIn(email: String, password: String) async throws {
         guard let backend else { return }
         let account = try await backend.signIn(email: email, password: password)
-        await useAccount(account, method: .email)
+        await useEmailAccount(account)
     }
 
     /// Creates an email account. False when the project wants the email confirmed first:
@@ -505,36 +530,29 @@ final class TripStore {
         guard let account = try await backend.signUp(email: email, password: password, name: name) else {
             return false
         }
-        await useAccount(account, method: .email)
+        await useEmailAccount(account)
         return true
     }
 
-    /// Where the app sends someone to sign in with Google, and where that page comes back to.
-    static let oauthRedirect = URL(string: "relive://auth-callback")!
-
-    /// The Google sign-in page, and the verifier `signInWithGoogle` needs when it comes back.
-    func googleSignInStart() -> (url: URL, verifier: String)? {
-        let verifier = PKCE.makeVerifier()
-        guard let url = backend?.authorizeURL(provider: "google", redirectTo: Self.oauthRedirect,
-                                               codeChallenge: PKCE.challenge(for: verifier)) else { return nil }
-        return (url, verifier)
+    private func useEmailAccount(_ account: Member) async {
+        adopt(account)
+        data.signedInWithEmail = true
+        save()
+        await refresh()
     }
 
-    /// Finishes a Google sign-in from the URL the sign-in page came back with.
-    func signInWithGoogle(callback: URL, verifier: String, name: String?) async throws {
-        guard let backend else { return }
-        let items = URLComponents(url: callback, resolvingAgainstBaseURL: false)?.queryItems ?? []
-        func item(_ name: String) -> String? { items.first { $0.name == name }?.value }
-        guard let code = item("code") else {
-            throw BackendError.http(status: 400, message: item("error_description") ?? "Google sign-in didn't finish.")
-        }
-        let account = try await backend.signIn(oauthCode: code, codeVerifier: verifier, name: name)
-        await useAccount(account, method: .google)
+    private func googleSignIn(_ backend: TripBackend, name: String?, linking: Bool) async throws -> Member {
+        let pkce = GoogleSignIn.makePKCE()
+        let url = try await backend.googleAuthorizeURL(
+            challenge: pkce.challenge, redirect: GoogleSignIn.redirect, linking: linking
+        )
+        let callback = try await GoogleSignIn.authenticate(url)
+        let code = try GoogleSignIn.code(from: callback)
+        return try await backend.signInWithGoogle(code: code, verifier: pkce.verifier, name: name)
     }
 
-    /// Makes `account` this phone's identity. On first launch that's a new profile with the
-    /// sample trip; otherwise your trips here move over to it.
-    private func useAccount(_ account: Member, method: SignInMethod) async {
+    /// Makes `account` this phone's identity, moving any trips already here over to it.
+    private func adopt(_ account: Member) {
         if let me = data.me {
             if account.id != me.id {
                 for index in data.trips.indices {
@@ -547,9 +565,6 @@ final class TripStore {
             data.trips.append(SeedData.demoTrip(me: account))
             data.placeNames.merge(SeedData.demoPlaceNames) { _, seeded in seeded }
         }
-        data.signInMethod = method
-        save()
-        await refresh()
     }
 
     /// Signs out and clears everything this account left on the phone (trips, covers, downloaded

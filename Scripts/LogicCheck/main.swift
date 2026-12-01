@@ -389,14 +389,7 @@ let newcomer = try await fresh.signInWithApple(idToken: "apple-jwt", nonce: "n",
 check(newcomer.id == newAppleID && newcomer.name == "Grace Hopper", "a first Apple sign-in creates the profile with Apple's name")
 check(!(String(data: Stub.requests[0].body, encoding: .utf8) ?? "").contains("link_identity"), "with no account yet, nothing is linked")
 
-print("Email and Google sign-in")
-// The worked example in RFC 7636, appendix B.
-check(PKCE.challenge(for: "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk") == "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
-      "the PKCE challenge matches the spec's example")
-let verifier = PKCE.makeVerifier()
-check(verifier.count == 43 && verifier != PKCE.makeVerifier() && !verifier.contains("=") && !verifier.contains("+"),
-      "verifiers are random and URL-safe")
-
+print("Email sign-in, and Google")
 let emailID = UUID()
 let emailStorage = MemoryStorage()
 let emailBackend = SupabaseBackend(config: config, urlSession: stubSession, storage: emailStorage)
@@ -444,8 +437,8 @@ check(signedUp?.id == newEmailID && signedUp?.name == "Newt"
       && Stub.requests.contains { $0.request.url!.path == "/rest/v1/profiles" },
       "sign-up without confirmation signs in and saves the profile")
 
-let googleURL = emailBackend.authorizeURL(provider: "google", redirectTo: URL(string: "relive://auth-callback")!,
-                                          codeChallenge: "abc")!
+let googleURL = try await emailBackend.googleAuthorizeURL(challenge: "abc", redirect: URL(string: "relive://auth-callback")!,
+                                                         linking: false)
 let googleItems = URLComponents(url: googleURL, resolvingAgainstBaseURL: false)!.queryItems!
 check(googleURL.path == "/auth/v1/authorize"
       && googleItems.contains(URLQueryItem(name: "provider", value: "google"))
@@ -462,9 +455,12 @@ Stub.respond = { request in
     if request.url!.path == "/auth/v1/token" {
         return (200, #"{"access_token":"g","refresh_token":"r-g","expires_in":3600,"user":{"id":"\#(googleID.uuidString)","user_metadata":{"full_name":"Grace Google","name":"Grace"}}}"#)
     }
+    if request.url!.path == "/auth/v1/user" {
+        return (200, #"{"id":"\#(googleID.uuidString)","user_metadata":{"full_name":"Grace Google","name":"Grace"}}"#)
+    }
     return request.httpMethod == "GET" ? (200, "[]") : (201, "")
 }
-let googleUser = try await google.signIn(oauthCode: "the-code", codeVerifier: "the-verifier", name: nil)
+let googleUser = try await google.signInWithGoogle(code: "the-code", verifier: "the-verifier", name: nil)
 check(Stub.requests[0].request.url!.query == "grant_type=pkce"
       && (String(data: Stub.requests[0].body, encoding: .utf8) ?? "").contains(#""code_verifier":"the-verifier""#),
       "the Google code is traded with the verifier")

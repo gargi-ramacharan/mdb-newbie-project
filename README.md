@@ -143,29 +143,29 @@ To turn it on:
 2. In Supabase, **Authentication > Providers > Apple**: enable it and add the app's bundle id
    (`com.relive.app`, or yours) under **Client IDs**. A native-only app doesn't need the secret key.
 
-### Accounts: Google, and email and password
+### Sign in with Google
 
-The first screen also has **Google** and **Email** buttons. Signing in this way gives you an
-account you can get back into on any phone. Unlike Apple, they don't upgrade this phone's
-anonymous account: they sign into (or create) a separate one.
+**Continue with Google** (welcome screen) and **Profile > Sign in with Google** use Supabase's OAuth
+flow in a web sheet, so there's no Google SDK to install. It behaves like Apple: an anonymous
+account keeps its trips when Google is attached, and a Google account that already exists on another
+phone takes this phone over.
 
-- **Google** opens Google's sign-in page in a private browser sheet, through Supabase. It comes back
-  to `relive://auth-callback` with a one-time code, which the app trades for a session using
-  PKCE (`Relive/Backend/PKCE.swift`), so the code is useless to anyone who intercepts it. A new
-  account takes the name typed on the first screen, or the one on the Google account.
-- **Email** opens a sheet to sign in or create an account (name, email, and a password of at least
-  6 characters).
+1. In Google Cloud Console, create an OAuth client (type **Web application**). Add Supabase's callback
+   (`https://<project ref>.supabase.co/auth/v1/callback`) as an authorized redirect URI.
+2. In Supabase, **Authentication > Providers > Google**: enable it and paste the client id and secret.
+3. In **Authentication > URL Configuration > Redirect URLs**, add `relive://auth-callback`.
+4. Make sure **Allow manual linking** is on (Apple needs it too).
 
-To turn them on, in Supabase:
+### Sign in with email and password
 
-1. **Authentication > URL Configuration**: add `relive://auth-callback` under **Redirect URLs**.
-   Without it, Google sign-in comes back to the project's Site URL instead of the app.
-2. **Authentication > Providers > Google**: enable it with a **Web application** OAuth client from
-   Google Cloud (Google Auth Platform > Clients). Paste its client ID and secret into Supabase, and
-   add `https://<your-project>.supabase.co/auth/v1/callback` to the client's **Authorized redirect URIs**.
-3. **Authentication > Providers > Email** is on by default. With **Confirm email** on, a new account
-   has to open the link in its email before it can sign in, and the link goes to the Site URL. For the
-   prototype it's simplest to turn **Confirm email** off.
+**Continue with email** on the welcome screen opens a sheet to sign in or create an account (name,
+email, and a password of at least 6 characters). Unlike Apple and Google, it signs into (or creates)
+a separate account rather than attaching to this phone's anonymous one; trips already on the phone
+move over to it.
+
+**Authentication > Providers > Email** is on by default. With **Confirm email** on, a new account has
+to open the link in its email before it can sign in, and the link goes to the Site URL. For the
+prototype it's simplest to turn **Confirm email** off.
 
 ### Invite links that work without the app
 

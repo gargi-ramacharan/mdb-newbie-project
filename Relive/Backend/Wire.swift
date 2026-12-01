@@ -206,6 +206,12 @@ enum Wire {
         var p_user: UUID
     }
 
+    /// Trades an OAuth code (from Google, via Supabase) for a session.
+    struct PKCETokenBody: Encodable {
+        var auth_code: String
+        var code_verifier: String
+    }
+
     struct AppleTokenBody: Encodable {
         var provider = "apple"
         var id_token: String
@@ -271,10 +277,5 @@ enum Wire {
                 pace: pace.flatMap(ReelPlan.Pace.init(rawValue:)) ?? .medium
             )
         }
-    }
-
-    struct CodeExchangeBody: Encodable {
-        var auth_code: String
-        var code_verifier: String
     }
 }

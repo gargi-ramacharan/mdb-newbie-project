@@ -208,19 +208,8 @@ struct AppData: Codable, Sendable {
     var leftSharedTrips: Set<UUID>?
     /// True once this account is signed in with Apple (optional for older saved files).
     var signedInWithApple: Bool?
-    /// How this account signs in, once it's more than this phone's anonymous one.
-    var signInMethod: SignInMethod?
-}
-
-/// The ways to sign into an account that also works on other phones.
-enum SignInMethod: String, Codable, Sendable {
-    case apple, google, email
-
-    var label: String {
-        switch self {
-        case .apple: "Apple"
-        case .google: "Google"
-        case .email: "email"
-        }
-    }
+    /// True once this account is signed in with Google (optional for older saved files).
+    var signedInWithGoogle: Bool?
+    /// True once this account is signed in with email and password (optional for older saved files).
+    var signedInWithEmail: Bool?
 }

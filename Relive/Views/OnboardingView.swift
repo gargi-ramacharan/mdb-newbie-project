@@ -10,7 +10,6 @@ struct OnboardingView: View {
     @State private var nonce = AppleSignIn.makeNonce()
     @State private var showingCredits = false
     @State private var showingEmail = false
-    @Environment(\.webAuthenticationSession) private var webAuthenticationSession
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -66,10 +65,8 @@ struct OnboardingView: View {
                 }
                 if store.hasBackend {
                     appleButton
-                    HStack(spacing: 10) {
-                        outlineButton("Google") { Task { await continueWithGoogle() } }
-                        outlineButton("Email") { showingEmail = true }
-                    }
+                    googleButton
+                    emailButton
                     Button("Continue without an account") { start() }
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity)
@@ -96,41 +93,6 @@ struct OnboardingView: View {
         .sheet(isPresented: $showingEmail) { EmailSignInView(name: trimmedName) }
     }
 
-    /// A secondary sign-in choice, half the card wide.
-    private func outlineButton(_ title: String, action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Text(title)
-                .font(.headline)
-                .frame(maxWidth: .infinity)
-                .padding(.vertical, 14)
-                .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 1.5))
-                .contentShape(Capsule())
-        }
-        .disabled(signingIn)
-    }
-
-    /// Sign in with Google through Supabase, in a private browser sheet that comes back to the app.
-    private func continueWithGoogle() async {
-        guard !signingIn, let start = store.googleSignInStart() else { return }
-        problem = nil
-        do {
-            let callback = try await webAuthenticationSession.authenticate(
-                using: start.url, callbackURLScheme: TripStore.oauthRedirect.scheme!,
-                preferredBrowserSession: .ephemeral
-            )
-            signingIn = true
-            defer { signingIn = false }
-            try await store.signInWithGoogle(callback: callback, verifier: start.verifier,
-                                             name: trimmedName.isEmpty ? nil : trimmedName)
-        } catch let error as ASWebAuthenticationSessionError where error.code == .canceledLogin {
-            // Closed the sheet: nothing to say.
-        } catch {
-            problem = error is URLError
-                ? "Couldn't reach the server. Check your connection and try again."
-                : error.localizedDescription
-        }
-    }
-
     /// Sign in with Apple: one tap, works on every device, and shares only a name.
     private var appleButton: some View {
         SignInWithAppleButton(.continue) { request in
@@ -150,6 +112,35 @@ struct OnboardingView: View {
         .disabled(signingIn)
         .overlay { if signingIn { ProgressView() } }
         .padding(.top, 10)
+    }
+
+    /// Sign in with Google, through a web sheet.
+    private var googleButton: some View {
+        Button {
+            Task { await finishGoogle() }
+        } label: {
+            Label("Continue with Google", systemImage: "g.circle.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 1.5))
+        }
+        .disabled(signingIn)
+        .padding(.top, 2)
+    }
+
+    /// Sign in or create an account with an email and password, in a sheet.
+    private var emailButton: some View {
+        Button {
+            showingEmail = true
+        } label: {
+            Label("Continue with email", systemImage: "envelope.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 1.5))
+        }
+        .disabled(signingIn)
     }
 
     private var startButton: some View {
@@ -184,6 +175,20 @@ struct OnboardingView: View {
             let chosen = trimmedName.isEmpty ? credential.name : trimmedName
             try await store.signInWithApple(idToken: credential.idToken, nonce: credential.nonce, name: chosen)
         } catch {
+            problem = error is URLError
+                ? "Couldn't reach the server. Check your connection and try again."
+                : error.localizedDescription
+        }
+    }
+
+    private func finishGoogle() async {
+        signingIn = true
+        problem = nil
+        defer { signingIn = false }
+        do {
+            try await store.signInWithGoogle(name: trimmedName.isEmpty ? nil : trimmedName)
+        } catch {
+            guard !GoogleSignIn.wasCancelled(error) else { return }
             problem = error is URLError
                 ? "Couldn't reach the server. Check your connection and try again."
                 : error.localizedDescription
