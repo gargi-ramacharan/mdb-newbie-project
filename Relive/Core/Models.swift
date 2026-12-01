@@ -210,4 +210,6 @@ struct AppData: Codable, Sendable {
     var signedInWithApple: Bool?
     /// True once this account is signed in with Google (optional for older saved files).
     var signedInWithGoogle: Bool?
+    /// True once this account is signed in with email and password (optional for older saved files).
+    var signedInWithEmail: Bool?
 }

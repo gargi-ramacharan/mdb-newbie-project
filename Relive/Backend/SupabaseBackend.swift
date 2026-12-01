@@ -142,6 +142,43 @@ actor SupabaseBackend: TripBackend {
         return Member(id: id, name: finalName, copy: 0)
     }
 
+    // Email sign-ins replace whatever session this phone had: they're for signing into an
+    // account, not for upgrading this phone's anonymous one.
+
+    func signIn(email: String, password: String) async throws -> Member {
+        let data = try await perform(
+            "POST", "/auth/v1/token", query: [URLQueryItem(name: "grant_type", value: "password")],
+            body: try Wire.encoder.encode(Wire.PasswordBody(email: email, password: password)),
+            contentType: "application/json", headers: [:], token: config.anonKey
+        )
+        return try await adopt(data, name: nil)
+    }
+
+    func signUp(email: String, password: String, name: String) async throws -> Member? {
+        let data = try await perform(
+            "POST", "/auth/v1/signup", query: [],
+            body: try Wire.encoder.encode(Wire.SignUpBody(email: email, password: password, data: ["name": name])),
+            contentType: "application/json", headers: [:], token: config.anonKey
+        )
+        // With "Confirm email" on, Supabase answers with the new user but no session.
+        guard (try? Wire.decoder.decode(AuthResponse.self, from: data)) != nil else { return nil }
+        return try await adopt(data, name: name)
+    }
+
+    /// Keeps the session a sign-in returned and makes sure the account has a profile: the one it
+    /// already has, or a new one named `name`, the provider's name, or "Traveler".
+    private func adopt(_ data: Data, name: String?) async throws -> Member {
+        let response: AuthResponse = try decode(data)
+        setSession(response.session())
+        if let existing = try await restore() { return existing }
+        let chosen = [name, response.user.metadata?.fullName, response.user.metadata?.name]
+            .compactMap { $0?.trimmingCharacters(in: .whitespacesAndNewlines) }
+            .first { !$0.isEmpty } ?? "Traveler"
+        let id = try userID()
+        try await saveProfile(id: id, name: chosen)
+        return Member(id: id, name: chosen, copy: 0)
+    }
+
     func googleAuthorizeURL(challenge: String, redirect: URL, linking: Bool) async throws -> URL {
         let query = [
             URLQueryItem(name: "provider", value: "google"),
@@ -322,6 +359,14 @@ actor SupabaseBackend: TripBackend {
         _ = try await send("DELETE", "/storage/v1/object/\(Self.bucket)/\(path)", contentType: nil)
     }
 
+    // MARK: Highlight reels
+
+    func planReel(_ request: ReelRequest) async throws -> ReelPlan {
+        let data = try await send("POST", "/functions/v1/highlight-reel", body: try JSONEncoder().encode(request))
+        let response: Wire.ReelPlanResponse = try decode(data)
+        return response.plan
+    }
+
     // MARK: HTTP
 
     private func select<T: Decodable>(_ table: String, _ query: [URLQueryItem]) async throws -> [T] {
@@ -451,7 +496,26 @@ actor SupabaseBackend: TripBackend {
         var expiresIn: Double
         var user: User
 
-        struct User: Decodable { var id: UUID }
+        struct User: Decodable {
+            var id: UUID
+            /// What the account was created with: the name typed at sign-up, or Google's.
+            var metadata: Metadata?
+
+            enum CodingKeys: String, CodingKey {
+                case id
+                case metadata = "user_metadata"
+            }
+        }
+
+        struct Metadata: Decodable {
+            var name: String?
+            var fullName: String?
+
+            enum CodingKeys: String, CodingKey {
+                case name
+                case fullName = "full_name"
+            }
+        }
 
         enum CodingKeys: String, CodingKey {
             case accessToken = "access_token"

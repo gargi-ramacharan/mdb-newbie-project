@@ -219,4 +219,63 @@ enum Wire {
         /// True to attach the Apple ID to the account that's signed in now (an anonymous one).
         var link_identity: Bool?
     }
+
+    struct PasswordBody: Encodable {
+        var email: String
+        var password: String
+    }
+
+    struct SignUpBody: Encodable {
+        var email: String
+        var password: String
+        /// Saved on the account as user metadata.
+        var data: [String: String]
+    }
+
+    /// The `highlight-reel` function's answer. Ids come back as text; any that aren't UUIDs are
+    /// dropped, and edit choices the app doesn't know fall back to its defaults.
+    struct ReelPlanResponse: Decodable {
+        struct Shot: Decodable {
+            var photo_id: String
+            var focus_x: Double?
+            var focus_y: Double?
+            var motion: String?
+            var transition: String?
+        }
+
+        struct Stop: Decodable {
+            var stop_id: String
+            var shots: [Shot]
+            var caption: String
+        }
+
+        var title: String
+        var subtitle: String
+        var outro: String
+        var look: String?
+        var pace: String?
+        var stops: [Stop]
+
+        var plan: ReelPlan {
+            ReelPlan(
+                title: title, subtitle: subtitle,
+                stops: stops.compactMap { stop in
+                    UUID(uuidString: stop.stop_id).map { id in
+                        ReelPlan.ReelStop(stopID: id, shots: stop.shots.compactMap { shot in
+                            UUID(uuidString: shot.photo_id).map { photoID in
+                                ReelPlan.Shot(
+                                    photoID: photoID, focusX: shot.focus_x ?? 0.5, focusY: shot.focus_y ?? 0.5,
+                                    motion: shot.motion.flatMap(ReelPlan.Motion.init(rawValue:)) ?? .pushIn,
+                                    transition: shot.transition.flatMap(ReelPlan.Transition.init(rawValue:)) ?? .crossfade
+                                )
+                            }
+                        }, caption: stop.caption)
+                    }
+                },
+                outro: outro,
+                look: look.flatMap(ReelPlan.Look.init(rawValue:)) ?? .natural,
+                pace: pace.flatMap(ReelPlan.Pace.init(rawValue:)) ?? .medium
+            )
+        }
+    }
 }

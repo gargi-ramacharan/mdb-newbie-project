@@ -8,6 +8,7 @@ struct RecapView: View {
     @State private var shareImage: UIImage?
     @State private var saved = false
     @State private var saveError: String?
+    @State private var showingReel = false
 
     private let receiptWidth: CGFloat = 330
 
@@ -23,6 +24,19 @@ struct RecapView: View {
         } else {
             ScrollView {
                 VStack(spacing: 24) {
+                    if !stops.isEmpty {
+                        Button { showingReel = true } label: {
+                            Label("Play highlight reel", systemImage: "play.rectangle.fill")
+                                .font(.headline)
+                                .foregroundStyle(Theme.ink)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 16)
+                                .background(Theme.canary, in: Capsule())
+                        }
+                        .padding(.horizontal, 28)
+                        .padding(.top, 16)
+                    }
+
                     ReceiptCard(trip: trip, stats: stats, tornTop: false)
                         .frame(width: receiptWidth)
                         .shadow(color: .black.opacity(0.35), radius: 14, y: 8)
@@ -84,6 +98,9 @@ struct RecapView: View {
                     .padding(.horizontal, 24)
             }
             .background(Theme.card)
+            .fullScreenCover(isPresented: $showingReel) {
+                ReelPlayerView(trip: trip, stops: stops)
+            }
             .task(id: stats) {
                 // The same receipt saved before (and still in the library) isn't saved again.
                 saved = PhotoSaver.isSaved(key: receiptKey(stats))

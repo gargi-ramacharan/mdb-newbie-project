@@ -9,6 +9,11 @@ protocol TripBackend: Sendable {
     /// linked to the Apple ID so its trips carry over; if that Apple ID already has an account,
     /// this signs into that one instead. `name` is saved only for a brand-new profile.
     func signInWithApple(idToken: String, nonce: String, name: String?) async throws -> Member
+    /// Signs into an existing email account.
+    func signIn(email: String, password: String) async throws -> Member
+    /// Creates an email account and signs in. `nil` when the project asks new accounts to
+    /// confirm their email first: they sign in after opening the link.
+    func signUp(email: String, password: String, name: String) async throws -> Member?
     /// The Google sign-in page to show. With `linking`, and a session on this phone, Google is
     /// attached to that (anonymous) account so its trips carry over.
     func googleAuthorizeURL(challenge: String, redirect: URL, linking: Bool) async throws -> URL
@@ -43,6 +48,9 @@ protocol TripBackend: Sendable {
     func uploadCover(tripID: UUID, jpeg: Data) async throws -> String
     /// Deletes a file you uploaded (an old cover). Failures are ignored by callers.
     func deleteFile(path: String) async throws
+    /// Asks the server's AI to pick a highlight reel's stops and photos and write its words.
+    /// Callers check the result with `ReelPlanner.validated` and fall back to their own plan.
+    func planReel(_ request: ReelRequest) async throws -> ReelPlan
 }
 
 enum BackendError: LocalizedError, Equatable {

@@ -248,14 +248,16 @@ struct HomeView: View {
             return "Your trips are only on this phone, so signing out deletes them."
         }
         if store.isSignedIn {
-            return "Your trips come back when you sign in with \(store.isSignedInWithApple ? "Apple" : "Google") again. Photos that haven't uploaded yet will be lost."
+            let method = store.isSignedInWithApple ? "Apple" : store.isSignedInWithGoogle ? "Google" : "your email"
+            return "Your trips come back when you sign in with \(method) again. Photos that haven't uploaded yet will be lost."
         }
-        return "You haven't signed in with Apple or Google, so you won't be able to get back into this account or its trips."
+        return "You haven't signed in with Apple, Google or email, so you won't be able to get back into this account or its trips."
     }
 
     private func signedInTitle(_ name: String) -> String {
         if store.isSignedInWithApple { return "Signed in with Apple as \(name)" }
         if store.isSignedInWithGoogle { return "Signed in with Google as \(name)" }
+        if store.isSignedInWithEmail { return "Signed in with email as \(name)" }
         return "Signed in as \(name)"
     }
 

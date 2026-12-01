@@ -296,6 +296,20 @@ final class TripStore {
     }
 
     /// The JPEG of a friend's photo: from this phone's cache if it has been seen, else downloaded.
+    /// A highlight reel's plan: AI's picks when the server can make them, otherwise the
+    /// phone's own. `makeRequest` builds what the AI sees; it loads photos, so it runs only
+    /// with a backend. Any server failure falls back quietly.
+    func reelPlan(trip: Trip, stops: [Stop],
+                  makeRequest: () async -> ReelRequest) async -> (plan: ReelPlan, byAI: Bool) {
+        let local = ReelPlanner.plan(trip: trip, stops: stops, names: placeNames)
+        guard let backend, !stops.isEmpty else { return (local, false) }
+        do {
+            let suggested = try await backend.planReel(await makeRequest())
+            if let plan = ReelPlanner.validated(suggested, stops: stops) { return (plan, true) }
+        } catch {}
+        return (local, false)
+    }
+
     func albumPhoto(path: String) async -> Data? {
         if let cached = PhotoCache.read(path) { return cached }
         guard let backend, let bytes = try? await backend.downloadPhoto(path: path) else { return nil }
@@ -457,7 +471,7 @@ final class TripStore {
         return true
     }
 
-    // MARK: Sign in with Apple
+    // MARK: Accounts
 
     /// True once this phone's account is signed in with Apple, so it works on other devices.
     var isSignedInWithApple: Bool { data.signedInWithApple == true }
@@ -477,8 +491,8 @@ final class TripStore {
     /// True once this phone's account is signed in with Google.
     var isSignedInWithGoogle: Bool { data.signedInWithGoogle == true }
 
-    /// True once the account is tied to Apple or Google, so it works on other devices.
-    var isSignedIn: Bool { isSignedInWithApple || isSignedInWithGoogle }
+    /// True once the account is tied to Apple, Google or email, so it works on other devices.
+    var isSignedIn: Bool { isSignedInWithApple || isSignedInWithGoogle || isSignedInWithEmail }
 
     /// Signs in with Google. Like Apple: a new phone gets a profile (named from `name` or the
     /// Google account), an existing account has Google attached and keeps its trips, and a
@@ -494,6 +508,35 @@ final class TripStore {
         }
         adopt(account)
         data.signedInWithGoogle = true
+        save()
+        await refresh()
+    }
+
+    /// True once this phone's account is signed in with email and password.
+    var isSignedInWithEmail: Bool { data.signedInWithEmail == true }
+
+    /// Signs into an existing email account. Unlike Apple and Google this doesn't attach to the
+    /// account already on this phone: it switches to the email account, moving trips here over.
+    func signIn(email: String, password: String) async throws {
+        guard let backend else { return }
+        let account = try await backend.signIn(email: email, password: password)
+        await useEmailAccount(account)
+    }
+
+    /// Creates an email account. False when the project wants the email confirmed first:
+    /// nothing changes here until they open the link and sign in.
+    func signUp(email: String, password: String, name: String) async throws -> Bool {
+        guard let backend else { return false }
+        guard let account = try await backend.signUp(email: email, password: password, name: name) else {
+            return false
+        }
+        await useEmailAccount(account)
+        return true
+    }
+
+    private func useEmailAccount(_ account: Member) async {
+        adopt(account)
+        data.signedInWithEmail = true
         save()
         await refresh()
     }

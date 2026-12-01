@@ -9,6 +9,7 @@ struct OnboardingView: View {
     /// The nonce for the Apple request in flight.
     @State private var nonce = AppleSignIn.makeNonce()
     @State private var showingCredits = false
+    @State private var showingEmail = false
 
     private var trimmedName: String { name.trimmingCharacters(in: .whitespacesAndNewlines) }
 
@@ -65,6 +66,7 @@ struct OnboardingView: View {
                 if store.hasBackend {
                     appleButton
                     googleButton
+                    emailButton
                     Button("Continue without an account") { start() }
                         .font(.subheadline.weight(.medium))
                         .frame(maxWidth: .infinity)
@@ -88,6 +90,7 @@ struct OnboardingView: View {
         }
         .background(Theme.ink.ignoresSafeArea())
         .sheet(isPresented: $showingCredits) { PhotoCreditsView() }
+        .sheet(isPresented: $showingEmail) { EmailSignInView(name: trimmedName) }
     }
 
     /// Sign in with Apple: one tap, works on every device, and shares only a name.
@@ -124,6 +127,20 @@ struct OnboardingView: View {
         }
         .disabled(signingIn)
         .padding(.top, 2)
+    }
+
+    /// Sign in or create an account with an email and password, in a sheet.
+    private var emailButton: some View {
+        Button {
+            showingEmail = true
+        } label: {
+            Label("Continue with email", systemImage: "envelope.fill")
+                .font(.headline)
+                .frame(maxWidth: .infinity)
+                .frame(height: 54)
+                .overlay(Capsule().strokeBorder(Theme.ink, lineWidth: 1.5))
+        }
+        .disabled(signingIn)
     }
 
     private var startButton: some View {
