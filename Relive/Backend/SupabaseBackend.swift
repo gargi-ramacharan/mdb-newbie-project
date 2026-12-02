@@ -185,6 +185,9 @@ actor SupabaseBackend: TripBackend {
             URLQueryItem(name: "redirect_to", value: redirect.absoluteString),
             URLQueryItem(name: "code_challenge", value: challenge),
             URLQueryItem(name: "code_challenge_method", value: "s256"),
+            // Always show Google's account picker instead of silently reusing whichever
+            // account Safari is already signed in to.
+            URLQueryItem(name: "prompt", value: "select_account"),
         ]
         if linking && session != nil {
             // Needs "Allow manual linking" on the project. The server answers with the URL as
