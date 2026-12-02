@@ -11,7 +11,7 @@ struct ReelPlayerView: View {
 
     @State private var renderer: ReelRenderer?
     @State private var pickedByAI = false
-    @State private var loadingStep = "Picking the highlights"
+    @State private var loadingStep = "Picking your highlights"
     /// Playback: time already played, plus time since `resumedAt` while playing.
     @State private var played = 0.0
     @State private var resumedAt: Date?
@@ -56,12 +56,7 @@ struct ReelPlayerView: View {
                 .accessibilityLabel(resumedAt == nil ? "Play" : "Pause")
                 .padding(.horizontal, 12)
             } else {
-                VStack(spacing: 14) {
-                    ProgressView().tint(.white).controlSize(.large)
-                    Text(loadingStep)
-                        .font(.headline)
-                        .foregroundStyle(.white.opacity(0.8))
-                }
+                ReelLoadingView(trip: trip, stops: stops, step: loadingStep)
             }
         }
         .safeAreaInset(edge: .top) {
@@ -165,10 +160,9 @@ struct ReelPlayerView: View {
     private func load() async {
         guard renderer == nil else { return }
         let picked = await store.reelPlan(trip: trip, stops: stops) {
-            loadingStep = "Asking AI to pick the highlights"
-            return await makeRequest()
+            await makeRequest()
         }
-        loadingStep = "Loading photos and the map"
+        loadingStep = "Putting it together"
         let assets = await ReelAssets.load(trip: trip, plan: picked.plan, stops: stops, store: store)
         pickedByAI = picked.byAI
         renderer = ReelRenderer(assets: assets)
@@ -227,6 +221,108 @@ struct ReelPlayerView: View {
             // The file is made, so sharing still works even if saving to Photos didn't.
             export = .ready(url)
             saveProblem = error.localizedDescription
+        }
+    }
+}
+
+/// While the reel is being made: the trip's own photos as a stack of prints, the top one
+/// flicking off the pile every second, like someone sorting through them.
+private struct ReelLoadingView: View {
+    let trip: Trip
+    let stops: [Stop]
+    let step: String
+    @Environment(TripStore.self) private var store
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// Coloured prints until the photos load, so something moves right away.
+    @State private var prints: [UIImage?] = Array(repeating: nil, count: 5)
+    /// Indexes into `prints`, bottom of the pile first.
+    @State private var pile = Array(0..<5)
+    @State private var flicked: Int?
+    /// The print just flicked away, hidden while it slips back under the pile.
+    @State private var returning: Int?
+
+    private static let size = CGSize(width: 190, height: 240)
+
+    var body: some View {
+        VStack(spacing: 36) {
+            ZStack {
+                ForEach(Array(pile.enumerated()), id: \.element) { depth, index in
+                    let below = CGFloat(pile.count - 1 - depth)
+                    let gone = flicked == index
+                    print(index)
+                        .rotationEffect(.degrees(gone ? 24 : Self.tilt(index)))
+                        .scaleEffect(1 - below * 0.04)
+                        .offset(x: gone ? 280 : 0, y: gone ? -60 : -below * 7)
+                        .opacity(gone || returning == index ? 0 : 1)
+                        .zIndex(Double(depth))
+                }
+            }
+            .frame(width: Self.size.width + 60, height: Self.size.height + 60)
+
+            Text(step)
+                .font(.headline)
+                .foregroundStyle(.white.opacity(0.85))
+                .contentTransition(.opacity)
+                .animation(.easeInOut, value: step)
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("Making your highlight reel. \(step)")
+        .task { await loadPrints() }
+        .task { await shuffle() }
+    }
+
+    private func print(_ index: Int) -> some View {
+        Theme.copies[index % Theme.copies.count]
+            .overlay {
+                if let image = prints[index] {
+                    Image(uiImage: image).resizable().scaledToFill()
+                } else {
+                    Image(systemName: "photo").font(.largeTitle).foregroundStyle(Theme.ink.opacity(0.35))
+                }
+            }
+            .frame(width: Self.size.width, height: Self.size.height)
+            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            // A white border, like a printed photo.
+            .padding(7)
+            .background(.white, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+            .shadow(color: .black.opacity(0.35), radius: 12, y: 6)
+    }
+
+    /// A small fixed lean per print, alternating sides, so the pile looks hand-stacked.
+    private static func tilt(_ index: Int) -> Double {
+        [-6, 4, -2, 7, -4][index % 5]
+    }
+
+    /// The best photo from each of the busiest stops, small.
+    private func loadPrints() async {
+        let photos = ReelPlanner.pickStops(stops, limit: prints.count)
+            .compactMap { ReelPlanner.pickPhotos($0.photos, limit: 1).first }
+        for (index, photo) in photos.enumerated() where index < prints.count {
+            if let image = await ReelAssets.image(for: photo, trip: trip, store: store, side: 420) {
+                prints[index] = image
+            }
+        }
+    }
+
+    private func shuffle() async {
+        guard !reduceMotion else { return }
+        while !Task.isCancelled {
+            try? await Task.sleep(for: .seconds(0.75))
+            guard let top = pile.last else { return }
+            withAnimation(.easeIn(duration: 0.35)) { flicked = top }
+            try? await Task.sleep(for: .seconds(0.35))
+            // Bring it back out of sight, then slip it under the pile while the rest settle.
+            var instant = Transaction()
+            instant.disablesAnimations = true
+            withTransaction(instant) {
+                returning = top
+                flicked = nil
+            }
+            withAnimation(.spring(response: 0.4, dampingFraction: 0.8)) {
+                pile.removeLast()
+                pile.insert(top, at: 0)
+                returning = nil
+            }
         }
     }
 }

@@ -84,6 +84,36 @@ enum PhotoScanner {
         return photos
     }
 
+    /// Photos you picked by hand from your whole library, any date or place, as trip photos
+    /// with each photo's own time and GPS. Ones already in the trip are left out. `unreadable`
+    /// counts picks the app can't open, which happens when it may only see some of your photos.
+    static func picked(_ identifiers: [String], trip: Trip, ownerID: UUID) -> (photos: [TripPhoto], unreadable: Int) {
+        var inTrip = Set(trip.photos.compactMap { photo -> String? in
+            if case .asset(let id) = photo.ref { return id }
+            return nil
+        })
+        let uploaded = AlreadyUploaded(trip: trip, owner: ownerID)
+        let assets = PHAsset.fetchAssets(withLocalIdentifiers: identifiers, options: nil)
+        var found: [String: PHAsset] = [:]
+        assets.enumerateObjects { asset, _, _ in found[asset.localIdentifier] = asset }
+
+        var photos: [TripPhoto] = []
+        for id in identifiers {
+            guard let asset = found[id] else { continue }
+            let takenAt = asset.creationDate ?? Date()
+            guard !inTrip.contains(id), !uploaded.contains(takenAt) else { continue }
+            inTrip.insert(id)
+            photos.append(TripPhoto(
+                ownerID: ownerID,
+                takenAt: takenAt,
+                latitude: asset.location?.coordinate.latitude,
+                longitude: asset.location?.coordinate.longitude,
+                ref: .asset(id)
+            ))
+        }
+        return (photos, identifiers.count - found.count)
+    }
+
     /// A JPEG of a camera-roll photo whose long edge is at most `maxSide` pixels. This is what
     /// gets uploaded, never the original. `nil` if the photo is gone or can't be loaded.
     static func jpegData(for localIdentifier: String, maxSide: CGFloat, quality: CGFloat = 0.8) async -> Data? {

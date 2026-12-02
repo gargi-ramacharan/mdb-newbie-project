@@ -1,5 +1,6 @@
 import SwiftUI
 import Photos
+import PhotosUI
 
 struct TripDetailView: View {
     let tripID: UUID
@@ -16,6 +17,8 @@ struct TripDetailView: View {
     /// The trip as last seen, so the screen still has something to show while it closes
     /// after the trip is left or deleted.
     @State private var lastSeen: Trip?
+    /// Photos just picked from the library with the + button, waiting to be added.
+    @State private var picked: [PhotosPickerItem] = []
 
     enum Tab: String, CaseIterable {
         case album = "Album"
@@ -38,6 +41,8 @@ struct TripDetailView: View {
                         Pill(title: option.rawValue, isOn: tab == option) { tab = option }
                     }
                     Spacer(minLength: 0)
+                    // Only the owner edits; everyone else sees the info read-only, and can leave.
+                    TripInfoButton(canEdit: store.isOwner(of: trip)) { editing = true }
                 }
                 .padding(.horizontal)
                 .padding(.vertical, 12)
@@ -47,7 +52,10 @@ struct TripDetailView: View {
                 }
 
                 switch tab {
-                case .album: AlbumView(trip: trip, sharer: sharer)
+                case .album:
+                    AlbumView(trip: trip, sharer: sharer) {
+                        await refresh(trip, me: me, sharer: sharer)
+                    }
                 case .map: TripMapView(trip: trip, stops: stops)
                 case .recap: RecapView(trip: trip, stops: stops)
                 }
@@ -55,9 +63,20 @@ struct TripDetailView: View {
             // The hero runs up under the status and navigation bars, so the tabs sit right below it.
             .ignoresSafeArea(edges: .top)
             .overlay(alignment: .bottomTrailing) {
-                // Only the owner edits; everyone else sees the info read-only, and can leave.
-                EditTripButton(canEdit: store.isOwner(of: trip)) { editing = true }
+                // Add any photo from your library, whatever its date or place. Album tab only,
+                // so it doesn't sit over the map or the receipt.
+                if sharer == nil && tab == .album {
+                    PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
+                        AddPhotosLabel()
+                    }
+                    .buttonStyle(PressScale())
+                    .accessibilityLabel("Add photos from your library")
                     .padding(20)
+                }
+            }
+            .onChange(of: picked) { _, items in
+                guard !items.isEmpty else { return }
+                Task { await addPicked(items, to: trip, me: me) }
             }
             .onChange(of: store.trip(tripID), initial: true) { _, live in
                 if let live { lastSeen = live }
@@ -169,6 +188,35 @@ struct TripDetailView: View {
         }
     }
 
+    /// Pull to refresh: friends' latest photos, then your camera roll again.
+    private func refresh(_ trip: Trip, me: Member, sharer: Member?) async {
+        guard sharer == nil else { return }
+        await store.refresh(tripID: trip.id)
+        access = PhotoScanner.status
+        if let live = store.trip(tripID) {
+            scan = await PhotoScanner.scan(trip: live, me: me)
+        }
+    }
+
+    /// Adds photos picked with the + button. They skip review: you chose each one.
+    private func addPicked(_ items: [PhotosPickerItem], to trip: Trip, me: Member) async {
+        picked = []
+        // Reading a photo's time and place needs library access, even for picked photos.
+        if PhotoScanner.status == .notDetermined {
+            access = await PhotoScanner.requestAccess()
+        }
+        let ids = items.compactMap(\.itemIdentifier)
+        let result = PhotoScanner.picked(ids, trip: store.trip(tripID) ?? trip, ownerID: me.id)
+        if !result.photos.isEmpty {
+            store.finishReview(tripID: trip.id, added: result.photos, skipped: [])
+        }
+        if result.unreadable > 0 {
+            store.actionProblem = result.unreadable == 1
+                ? "1 photo couldn't be added because \(AppInfo.name) can't see it. Allow access to all photos in Settings, then try again."
+                : "\(result.unreadable) photos couldn't be added because \(AppInfo.name) can't see them. Allow access to all photos in Settings, then try again."
+        }
+    }
+
     /// Leaves or deletes the trip after the edit sheet has closed, then goes back home.
     private func finishExit() {
         guard let exit = pendingExit else { return }
@@ -237,22 +285,33 @@ private struct TripHero: View {
     }
 }
 
-/// The round button in the bottom-right corner that opens the trip's info, editable or not.
-private struct EditTripButton: View {
+/// The small round button beside the tabs that opens the trip's info, editable or not.
+private struct TripInfoButton: View {
     var canEdit: Bool
     var action: () -> Void
 
     var body: some View {
         Button(action: action) {
             Image(systemName: canEdit ? "pencil" : "info")
-                .font(.title3.weight(.semibold))
-                .foregroundStyle(.white)
-                .frame(width: 58, height: 58)
-                .background(Theme.ink, in: Circle())
-                .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
+                .font(.subheadline.weight(.semibold))
+                .foregroundStyle(Theme.ink)
+                .frame(width: 38, height: 38)
+                .background(Theme.card, in: Circle())
         }
         .buttonStyle(PressScale())
         .accessibilityLabel(canEdit ? "Edit trip info" : "Trip info")
+    }
+}
+
+/// The round + in the bottom-right corner.
+private struct AddPhotosLabel: View {
+    var body: some View {
+        Image(systemName: "plus")
+            .font(.title2.weight(.semibold))
+            .foregroundStyle(.white)
+            .frame(width: 58, height: 58)
+            .background(Theme.ink, in: Circle())
+            .shadow(color: .black.opacity(0.25), radius: 10, y: 4)
     }
 }
 
@@ -300,12 +359,23 @@ struct AlbumView: View {
     let trip: Trip
     /// Set when this is someone else's trip that they shared with you.
     var sharer: Member?
+    /// Pull to refresh.
+    var onRefresh: () async -> Void = {}
     @State private var viewing: TripPhoto?
 
     private var days: [(day: Int, photos: [TripPhoto])] {
-        Dictionary(grouping: trip.photos) { trip.dayNumber(for: $0.takenAt) }
+        // Everything before the trip is one group (day 0), everything after it another.
+        let last = trip.dayNumber(for: trip.endDate)
+        return Dictionary(grouping: trip.photos) { min(max(trip.dayNumber(for: $0.takenAt), 0), last + 1) }
             .map { (day: $0.key, photos: $0.value.sorted { $0.takenAt < $1.takenAt }) }
             .sorted { $0.day < $1.day }
+    }
+
+    /// Photos added by hand can fall outside the trip's dates.
+    private func dayTitle(_ day: Int) -> String {
+        if day < 1 { return "Before the trip" }
+        if day > trip.dayNumber(for: trip.endDate) { return "After the trip" }
+        return "Day \(day)"
     }
 
     var body: some View {
@@ -339,7 +409,7 @@ struct AlbumView: View {
                     ContentUnavailableView(
                         "No photos yet",
                         systemImage: "photo.on.rectangle",
-                        description: Text("Photos you and your friends add to this trip show up here.")
+                        description: Text("Tap + to add photos from your library. Friends' photos show up here too.")
                     )
                     .padding(.top, 40)
                 }
@@ -347,7 +417,7 @@ struct AlbumView: View {
                 ForEach(days, id: \.day) { group in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(alignment: .firstTextBaseline) {
-                            Text("Day \(group.day)")
+                            Text(dayTitle(group.day))
                                 .font(Theme.title(26))
                                 .tracking(-0.6)
                             Spacer()
@@ -368,7 +438,8 @@ struct AlbumView: View {
             }
             .padding(.vertical, 12)
         }
-        // Room for the edit button in the bottom-right corner.
+        .refreshable { await onRefresh() }
+        // Room for the + button in the bottom-right corner.
         .contentMargins(.bottom, 80, for: .scrollContent)
         .sheet(item: $viewing) { PhotoViewer(photos: days.flatMap(\.photos), startingAt: $0, trip: trip) }
     }

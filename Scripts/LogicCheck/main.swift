@@ -50,7 +50,20 @@ func p(_ min: Double, _ lat: Double, _ lon: Double) -> TripPhoto {
 let interleaved = StopClusterer.stops(from: [p(0, 10, 10), p(1, 10.01, 10), p(2, 10, 10), p(3, 10.01, 10)])
 check(interleaved.count == 2, "interleaved photos at two places make 2 stops (got \(interleaved.count))")
 let revisit = StopClusterer.stops(from: [p(0, 10, 10), p(300, 10, 10)])
-check(revisit.count == 2, "coming back 5 hours later is a new stop")
+check(revisit.count == 1, "coming back 5 hours later joins the same stop")
+
+// Map pins merge by zoom: two cities 270 km apart, each with two stops about 1 km apart.
+let lisbonA = p(0, 38.7139, -9.1394), lisbonB = p(60, 38.7223, -9.1393)
+let portoA = p(1440, 41.1496, -8.6110), portoB = p(1500, 41.1579, -8.6291)
+let lisbonAgain = p(2880, 38.7139, -9.1394)
+let twoCities = StopClusterer.stops(from: [lisbonA, lisbonB, portoA, portoB, lisbonAgain])
+check(twoCities.count == 4, "a return visit joins its earlier stop (got \(twoCities.count) stops)")
+let wholeTrip = MapClusterer.groups(twoCities, mergeKm: 400 * MapClusterer.mergeShareOfView)
+check(wholeTrip.count == 2, "zoomed out over both cities, each city is one pin (got \(wholeTrip.count))")
+check(MapClusterer.path(through: wholeTrip, stops: twoCities).count == 3, "the path goes Lisbon, Porto, back to Lisbon")
+let inLisbon = MapClusterer.groups(twoCities, mergeKm: 5 * MapClusterer.mergeShareOfView)
+check(inLisbon.count == 4, "zoomed into a city, its stops come apart (got \(inLisbon.count))")
+check(wholeTrip.map(\.photoCount).reduce(0, +) == 5, "merged pins keep every photo")
 
 print("Time zones")
 // A Tokyo trip must count its first morning and last night as trip days no matter

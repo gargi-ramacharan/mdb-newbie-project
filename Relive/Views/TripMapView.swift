@@ -10,14 +10,28 @@ struct TripMapView: View {
     @State private var day: Int?
     @State private var position: MapCameraPosition = .automatic
     @State private var openStop: Stop?
+    /// How wide the map currently is, in km. `nil` until the map reports its first frame.
+    @State private var viewWidthKm: Double?
 
     private var days: [Int] {
-        Array(Set(stops.map { trip.dayNumber(for: $0.start) })).sorted()
+        Array(Set(stops.map(dayOf))).sorted()
     }
 
     private var visible: [Stop] {
         guard let day else { return stops }
-        return stops.filter { trip.dayNumber(for: $0.start) == day }
+        return stops.filter { dayOf($0) == day }
+    }
+
+    /// The stop's day, with photos added from before the trip as 0 and after it as the last day + 1.
+    private func dayOf(_ stop: Stop) -> Int {
+        min(max(trip.dayNumber(for: stop.start), 0), trip.dayNumber(for: trip.endDate) + 1)
+    }
+
+    /// Stops close together at this zoom, merged into one pin. Before the map has reported its
+    /// size, the width of the trip itself stands in for it, which is what the map shows first.
+    private var groups: [StopGroup] {
+        let width = viewWidthKm ?? Self.extentKm(of: visible)
+        return MapClusterer.groups(visible, mergeKm: width * MapClusterer.mergeShareOfView)
     }
 
     var body: some View {
@@ -30,26 +44,39 @@ struct TripMapView: View {
             .frame(maxHeight: .infinity)
         } else {
             Map(position: $position) {
-                if visible.count > 1 {
+                let groups = groups
+                let path = MapClusterer.path(through: groups, stops: visible)
+                if path.count > 1 {
                     // Joins the photographed stops in time order. It is not a recorded GPS track.
-                    MapPolyline(coordinates: visible.map(\.coordinate))
+                    MapPolyline(coordinates: path.map(\.coordinate))
                         .stroke(Theme.ink, style: StrokeStyle(lineWidth: 2.5, lineCap: .round, lineJoin: .round, dash: [1, 6]))
                 }
-                ForEach(Array(visible.enumerated()), id: \.element.id) { index, stop in
-                    Annotation(store.placeNames[stop.nameKey]?.spot ?? "", coordinate: stop.coordinate) {
+                ForEach(groups) { group in
+                    Annotation(title(for: group), coordinate: group.coordinate) {
                         Button {
-                            openStop = stop
+                            open(group)
                         } label: {
-                            StopPin(number: index + 1, photoCount: stop.photos.count)
+                            if group.isSingle {
+                                StopPin(label: "\(group.id + 1)", photoCount: group.photoCount)
+                            } else {
+                                StopPin(label: Self.numbers(group), photoCount: group.photoCount, stacked: true)
+                            }
                         }
                     }
                 }
+            }
+            .onMapCameraChange(frequency: .onEnd) { context in
+                let region = context.region
+                viewWidthKm = region.span.longitudeDelta * 111.32 * cos(region.center.latitude * .pi / 180)
             }
             .safeAreaInset(edge: .top) {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 8) {
                         dayChip("Whole trip", value: nil)
-                        ForEach(days, id: \.self) { dayChip("Day \($0)", value: $0) }
+                        ForEach(days, id: \.self) { day in
+                            let last = trip.dayNumber(for: trip.endDate)
+                            dayChip(day == 0 ? "Before" : day > last ? "After" : "Day \(day)", value: day)
+                        }
                     }
                     .padding(.horizontal)
                     .padding(.vertical, 10)
@@ -69,20 +96,70 @@ struct TripMapView: View {
             withAnimation { position = .automatic }
         }
     }
+
+    /// A single stop opens its photos; a group zooms in until its stops come apart.
+    private func open(_ group: StopGroup) {
+        if group.isSingle {
+            openStop = visible[group.id]
+            return
+        }
+        let points = group.stopIndexes.map { MKMapPoint(visible[$0].coordinate) }
+        var rect = points.dropFirst().reduce(MKMapRect(origin: points[0], size: MKMapSize(width: 0, height: 0))) {
+            $0.union(MKMapRect(origin: $1, size: MKMapSize(width: 0, height: 0)))
+        }
+        // Room around the edges so the outer pins aren't cut off.
+        rect = rect.insetBy(dx: -rect.width * 0.3 - 300, dy: -rect.height * 0.3 - 300)
+        withAnimation { position = .rect(rect) }
+    }
+
+    /// A stop's own name; for a group, the city most of its stops are in.
+    private func title(for group: StopGroup) -> String {
+        let names = group.stopIndexes.compactMap { store.placeNames[visible[$0].nameKey] }
+        if group.isSingle { return names.first?.spot ?? "" }
+        let cities = names.compactMap(\.city)
+        return Dictionary(grouping: cities, by: { $0 }).max { $0.value.count < $1.value.count }?.key ?? ""
+    }
+
+    /// The stop numbers a group covers: "2–5" when they run in a row, otherwise "2 +3".
+    private static func numbers(_ group: StopGroup) -> String {
+        let first = group.stopIndexes[0] + 1, last = group.stopIndexes[group.stopIndexes.count - 1] + 1
+        if last - first + 1 == group.stopIndexes.count { return "\(first)–\(last)" }
+        return "\(first) +\(group.stopIndexes.count - 1)"
+    }
+
+    /// The widest distance across the stops, standing in for the map's width before it's drawn.
+    private static func extentKm(of stops: [Stop]) -> Double {
+        guard !stops.isEmpty else { return 0 }
+        let lats = stops.map(\.latitude), lons = stops.map(\.longitude)
+        return Geo.distanceKm(lats.min()!, lons.min()!, lats.max()!, lons.max()!) * 1.3
+    }
 }
 
-/// A numbered stop. The canary tag is how many photos were taken there.
+extension StopGroup {
+    var coordinate: CLLocationCoordinate2D { CLLocationCoordinate2D(latitude: latitude, longitude: longitude) }
+}
+
+/// A numbered stop, or several merged at this zoom (stacked, with their number range).
+/// The canary tag is how many photos were taken there.
 private struct StopPin: View {
-    let number: Int
+    let label: String
     let photoCount: Int
+    var stacked = false
 
     var body: some View {
-        Text("\(number)")
+        Text(label)
             .font(.system(size: 15, weight: .bold))
             .foregroundStyle(Theme.thermal)
-            .frame(width: 30, height: 30)
-            .background(Theme.ink, in: Circle())
-            .overlay(Circle().stroke(Theme.thermal, lineWidth: 2))
+            .padding(.horizontal, stacked ? 9 : 0)
+            .frame(minWidth: 30, minHeight: 30)
+            .background(Theme.ink, in: Capsule())
+            .overlay(Capsule().stroke(Theme.thermal, lineWidth: 2))
+            // A second outline behind reads as more than one stop.
+            .background {
+                if stacked {
+                    Capsule().fill(Theme.ink).overlay(Capsule().stroke(Theme.thermal, lineWidth: 2)).offset(x: 3, y: 3)
+                }
+            }
             .overlay(alignment: .topTrailing) {
                 Text("\(photoCount)")
                     .font(.system(size: 10, weight: .bold))

@@ -1,6 +1,6 @@
 import Foundation
 
-/// One pin on the trip map: photos taken close together in space and time.
+/// One pin on the trip map: photos taken at the same place, however far apart in time.
 struct Stop: Identifiable, Hashable, Sendable {
     /// Time-ordered; every photo has a location.
     var photos: [TripPhoto]
@@ -15,33 +15,29 @@ struct Stop: Identifiable, Hashable, Sendable {
 }
 
 enum StopClusterer {
-    /// A photo joins a stop when it is within this distance of the stop's centre...
-    static let radiusKm = 0.3
-    /// ...and no more than this long after the stop's latest photo.
-    static let maxGap: TimeInterval = 2 * 60 * 60
+    /// A photo joins a stop when it is within this distance of the stop's centre. Time doesn't
+    /// matter: a long stay, or coming back on another day, stays one stop. Kept about as small as
+    /// phone GPS allows (indoors it drifts 30-100 m); the map merges stops further when zoomed out.
+    static let radiusKm = 0.1
 
-    /// Groups located photos into stops, returned in time order.
+    /// Groups located photos into stops, returned in order of each stop's first photo.
     static func stops(from photos: [TripPhoto]) -> [Stop] {
         let located = photos.filter(\.hasLocation).sorted { $0.takenAt < $1.takenAt }
         var stops: [Stop] = []
 
         for photo in located {
             let lat = photo.latitude!, lon = photo.longitude!
-            // Look back through recent stops so two people shooting at different
-            // places at the same time don't keep splitting each other's stop.
-            var joined = false
-            for i in stops.indices.reversed() {
-                if photo.takenAt.timeIntervalSince(stops[i].end) > maxGap { break }
-                if Geo.distanceKm(stops[i].latitude, stops[i].longitude, lat, lon) <= radiusKm {
-                    stops[i].photos.append(photo)
-                    let n = Double(stops[i].photos.count)
-                    stops[i].latitude += (lat - stops[i].latitude) / n
-                    stops[i].longitude += (lon - stops[i].longitude) / n
-                    joined = true
-                    break
-                }
-            }
-            if !joined {
+            // Join the closest stop in range, so a photo between two places picks the nearer one.
+            let nearest = stops.indices
+                .map { (index: $0, km: Geo.distanceKm(stops[$0].latitude, stops[$0].longitude, lat, lon)) }
+                .filter { $0.km <= radiusKm }
+                .min { $0.km < $1.km }
+            if let i = nearest?.index {
+                stops[i].photos.append(photo)
+                let n = Double(stops[i].photos.count)
+                stops[i].latitude += (lat - stops[i].latitude) / n
+                stops[i].longitude += (lon - stops[i].longitude) / n
+            } else {
                 stops.append(Stop(photos: [photo], latitude: lat, longitude: lon))
             }
         }
