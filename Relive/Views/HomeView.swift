@@ -119,9 +119,6 @@ struct HomeView: View {
                     Section(signedInTitle(me.name)) {
                         if store.hasBackend && !store.isSignedIn {
                             // Keeps this account's trips and makes it work on your other devices.
-                            Button("Sign in with Apple", systemImage: "apple.logo") {
-                                Task { await linkApple() }
-                            }
                             Button("Sign in with Google", systemImage: "g.circle") {
                                 Task { await linkGoogle() }
                             }
@@ -242,7 +239,7 @@ struct HomeView: View {
         .padding(.bottom, 4)
     }
 
-    /// What signing out costs: with Apple you can sign back in; otherwise the account is gone.
+    /// What signing out costs: with an account you can sign back in; otherwise the account is gone.
     private var signOutWarning: String {
         if !store.hasBackend {
             return "Your trips are only on this phone, so signing out deletes them."
@@ -251,7 +248,7 @@ struct HomeView: View {
             let method = store.isSignedInWithApple ? "Apple" : store.isSignedInWithGoogle ? "Google" : "your email"
             return "Your trips come back when you sign in with \(method) again. Photos that haven't uploaded yet will be lost."
         }
-        return "You haven't signed in with Apple, Google or email, so you won't be able to get back into this account or its trips."
+        return "You haven't signed in with Google or email, so you won't be able to get back into this account or its trips."
     }
 
     private func signedInTitle(_ name: String) -> String {
@@ -267,19 +264,6 @@ struct HomeView: View {
             try await store.signInWithGoogle(name: nil)
         } catch {
             guard !GoogleSignIn.wasCancelled(error) else { return }
-            store.actionProblem = error is URLError
-                ? "Couldn't reach the server. Check your connection and try again."
-                : error.localizedDescription
-        }
-    }
-
-    /// Signs this account in with Apple from the profile menu.
-    private func linkApple() async {
-        do {
-            let credential = try await AppleSignIn.request()
-            try await store.signInWithApple(idToken: credential.idToken, nonce: credential.nonce, name: credential.name)
-        } catch {
-            guard !AppleSignIn.wasCancelled(error) else { return }
             store.actionProblem = error is URLError
                 ? "Couldn't reach the server. Check your connection and try again."
                 : error.localizedDescription

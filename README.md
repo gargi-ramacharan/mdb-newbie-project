@@ -8,9 +8,10 @@ Open `Relive.xcodeproj` in Xcode, pick an iPhone simulator (or your phone) and p
 To run on a real phone, set your team under the Relive target's Signing & Capabilities and
 change the bundle identifier from `com.relive.app` to one of your own.
 
-The app uses **Sign in with Apple** and **Associated Domains** (`Relive.entitlements`). Both need a
-paid Apple Developer Program team to run on a phone; a free personal team can't sign them. The
-simulator doesn't need either.
+The app uses **Associated Domains** (`Relive.entitlements`) to open invite links. It needs a paid
+Apple Developer Program team to run on a phone; a free personal team can't sign it. The simulator
+doesn't need it. With a free Apple ID, `Scripts/install-on-phone.sh <team id>` builds without it
+and installs on a plugged-in iPhone (it stops opening after 7 days; run it again).
 
 ## What's in the prototype
 
@@ -79,8 +80,8 @@ point it at a project it runs exactly as the original prototype: everything stay
 One person sets up the project, everyone else just pulls the repo:
 
 1. Create a project at supabase.com. In **Authentication > Providers**, turn on **Anonymous sign-ins**
-   (for "Continue without an account") and **Apple** (below). In **Authentication > Settings**, turn on
-   **Allow manual linking**, so an account that started anonymous keeps its trips when it signs in with Apple.
+   (for "Try it without an account") and **Google** (below). In **Authentication > Settings**, turn on
+   **Allow manual linking**, so an account that started anonymous keeps its trips when it signs in with Google.
 2. In the **SQL Editor**, run `supabase/migrations/0001_init.sql`, then `0002_owners_covers_members.sql`
    (and `0003_storage_cleanup.sql` once step 4's secret is saved).
    They create the tables, the `create_trip` / `join_trip` functions, the owner and member functions
@@ -127,26 +128,17 @@ With that on:
 Trips made before a backend was configured exist only on that phone; they have no server copy and
 their invite codes won't work for friends.
 
-### Accounts: Sign in with Apple
+### Accounts
 
-With a backend, the first screen offers **Continue with Apple**. Apple gives the app a signed token
-(checked by Supabase), a user id private to this app, and the person's name the first time only
-(they can edit it before sharing). The app asks for the name only, never the email, and never sees
-the Apple ID, password or phone number. **Continue without an account** makes an anonymous account
-from a typed name, for testing; Profile > Sign in with Apple upgrades it later and keeps its trips.
-If that Apple ID already has an account (from another phone), the phone switches to that account.
-
-To turn it on:
-
-1. In the Apple Developer portal, enable **Sign in with Apple** on the app's identifier (Xcode does
-   this when you add the capability with a paid team).
-2. In Supabase, **Authentication > Providers > Apple**: enable it and add the app's bundle id
-   (`com.relive.app`, or yours) under **Client IDs**. A native-only app doesn't need the secret key.
+With a backend, the welcome screen signs in with an **email and password** (or creates an account),
+with a round **Google** button underneath. **Try it without an account** makes an anonymous account
+from a typed name, for testing; Profile > Sign in with Google upgrades it later and keeps its trips.
+Sign in with Apple was taken out of the app; accounts made with it before still load.
 
 ### Sign in with Google
 
 **Continue with Google** (welcome screen) and **Profile > Sign in with Google** use Supabase's OAuth
-flow in a web sheet, so there's no Google SDK to install. It behaves like Apple: an anonymous
+flow in a web sheet, so there's no Google SDK to install. An anonymous
 account keeps its trips when Google is attached, and a Google account that already exists on another
 phone takes this phone over.
 
@@ -154,12 +146,12 @@ phone takes this phone over.
    (`https://<project ref>.supabase.co/auth/v1/callback`) as an authorized redirect URI.
 2. In Supabase, **Authentication > Providers > Google**: enable it and paste the client id and secret.
 3. In **Authentication > URL Configuration > Redirect URLs**, add `relive://auth-callback`.
-4. Make sure **Allow manual linking** is on (Apple needs it too).
+4. Make sure **Allow manual linking** is on.
 
 ### Sign in with email and password
 
-**Continue with email** on the welcome screen opens a sheet to sign in or create an account (name,
-email, and a password of at least 6 characters). Unlike Apple and Google, it signs into (or creates)
+The welcome screen's form signs in or creates an account (name, email, and a password of at least
+6 characters). Unlike Google, it signs into (or creates)
 a separate account rather than attaching to this phone's anonymous one; trips already on the phone
 move over to it.
 
