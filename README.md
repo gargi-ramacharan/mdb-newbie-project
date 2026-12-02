@@ -5,13 +5,11 @@ Everyone's trip photos in one album, on one map. SwiftUI, iOS 17+.
 ## Run it
 
 Open `Relive.xcodeproj` in Xcode, pick an iPhone simulator (or your phone) and press Run.
-To run on a real phone, set your team under the Relive target's Signing & Capabilities and
-change the bundle identifier from `com.relive.app` to one of your own.
-
-The app uses **Associated Domains** (`Relive.entitlements`) to open invite links. It needs a paid
-Apple Developer Program team to run on a phone; a free personal team can't sign it. The simulator
-doesn't need it. With a free Apple ID, `Scripts/install-on-phone.sh <team id>` builds without it
-and installs on a plugged-in iPhone (it stops opening after 7 days; run it again).
+To run on a real phone, set your team under the Relive target's Signing & Capabilities and change
+the bundle identifier to one of your own (the project currently has a teammate's). A free Apple ID
+works: `Relive.entitlements` is empty, so there's nothing that needs a paid team. Free builds stop
+opening after 7 days; run again to refresh. Or, without touching the project,
+`Scripts/install-on-phone.sh <team id>` builds and installs on a plugged-in iPhone.
 
 ## What's in the prototype
 
@@ -172,8 +170,12 @@ installs, then taps the link again (or types the code).
    bundle id if you changed it). In `web/join/index.html`, set `relive-app-link` to your TestFlight or
    App Store link.
 3. In Xcode, set the Relive target's `INVITE_LINK_HOST` build setting to the domain (no `https://`).
-   That fills both `InviteLinkHost` in Info.plist (so invites share `https://` links) and the
-   `applinks:` entitlement. Left blank, invites use `relive://` links, as before.
+   That fills `InviteLinkHost` in Info.plist, so invites share `https://` links. Left blank, invites
+   use `relive://` links, as before.
+4. To have tapped links open the app (not just the web page), add the **Associated Domains**
+   capability back with `applinks:$(INVITE_LINK_HOST)` in `Relive.entitlements`. It was taken out so
+   the app runs with a free Apple ID; it needs a paid Apple Developer Program team. Without it, the
+   web page's **Open the trip** button and typing the code still work.
 
 ## What's simulated
 
