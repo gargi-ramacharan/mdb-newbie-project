@@ -103,6 +103,56 @@ struct Avatar: View {
     }
 }
 
+/// The trip's people as an overlapped stack. Tap it and they fan out; tap one to pick them
+/// (tap again to let go). `selected` is who is picked.
+struct PeopleFan: View {
+    let members: [Member]
+    @Binding var selected: UUID?
+    /// True while the circles are fanned out.
+    @Binding var open: Bool
+
+    var body: some View {
+        HStack(spacing: open ? 10 : -8) {
+            ForEach(open ? members : Array(members.prefix(5))) { member in
+                Button {
+                    if open {
+                        selected = selected == member.id ? nil : member.id
+                    } else {
+                        open = true
+                    }
+                } label: {
+                    Avatar(member: member, size: open ? 40 : 28)
+                        .overlay {
+                            if selected == member.id {
+                                Circle().strokeBorder(Theme.ink, lineWidth: 3).padding(-3)
+                            }
+                        }
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(member.name)
+                .accessibilityAddTraits(selected == member.id ? .isSelected : [])
+                .accessibilityHint(open ? "Shows only their photos" : "Shows everyone on the trip")
+            }
+            if open {
+                Button {
+                    open = false
+                    selected = nil
+                } label: {
+                    Image(systemName: "xmark")
+                        .font(.footnote.weight(.bold))
+                        .foregroundStyle(Theme.ink)
+                        .frame(width: 30, height: 30)
+                        .background(Theme.card, in: Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("Close")
+            }
+        }
+        .animation(.smooth(duration: 0.3), value: open)
+        .animation(.smooth(duration: 0.2), value: selected)
+    }
+}
+
 struct AvatarStack: View {
     let members: [Member]
 
@@ -471,6 +521,9 @@ struct Pill: View {
         Button(action: action) {
             Text(title)
                 .font(.subheadline.weight(.medium))
+                // One line that shrinks to fit the phone, never wraps or hyphenates.
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
                 .foregroundStyle(isOn ? .white : Theme.ink)
                 .padding(.horizontal, 18)
                 .padding(.vertical, 10)

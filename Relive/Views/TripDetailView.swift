@@ -361,12 +361,24 @@ struct AlbumView: View {
     var sharer: Member?
     /// Pull to refresh.
     var onRefresh: () async -> Void = {}
+    @Environment(TripStore.self) private var store
     @State private var viewing: TripPhoto?
+    /// A person picked from the fanned-out circles: only their photos show.
+    @State private var person: UUID?
+    /// The circles are fanned out; the invite code shrinks to a small circle to make room.
+    @State private var fanned = false
+    /// Briefly true after the invite code is copied, to say so.
+    @State private var copied = false
+
+    private var shown: [TripPhoto] {
+        guard let person else { return trip.photos }
+        return trip.photos.filter { $0.ownerID == person }
+    }
 
     private var days: [(day: Int, photos: [TripPhoto])] {
         // Everything before the trip is one group (day 0), everything after it another.
         let last = trip.dayNumber(for: trip.endDate)
-        return Dictionary(grouping: trip.photos) { min(max(trip.dayNumber(for: $0.takenAt), 0), last + 1) }
+        return Dictionary(grouping: shown) { min(max(trip.dayNumber(for: $0.takenAt), 0), last + 1) }
             .map { (day: $0.key, photos: $0.value.sorted { $0.takenAt < $1.takenAt }) }
             .sorted { $0.day < $1.day }
     }
@@ -382,30 +394,78 @@ struct AlbumView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 22) {
                 HStack(spacing: 10) {
-                    AvatarStack(members: trip.members)
+                    PeopleFan(members: trip.members, selected: $person, open: $fanned)
                     Spacer(minLength: 8)
                     if let sharer {
-                        Text("Shared by \(sharer.firstName)")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    } else {
-                        HStack(spacing: 8) {
-                            Text("Invite code")
-                                .font(.caption)
-                                .opacity(0.55)
-                            Text(trip.inviteCode)
-                                .font(.subheadline.weight(.semibold))
-                                .tracking(1)
+                        if !fanned {
+                            Text("Shared by \(sharer.firstName)")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                                .transition(.opacity)
                         }
-                        .foregroundStyle(Theme.ink)
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 8)
-                        .background(Theme.card, in: Capsule())
+                    } else {
+                        // Slides down to a small circle while the people are fanned out; tap it
+                        // to fold them back up and see the code.
+                        Button {
+                            if fanned {
+                                fanned = false
+                                person = nil
+                            } else {
+                                UIPasteboard.general.string = trip.inviteCode
+                                copied = true
+                            }
+                        } label: {
+                            HStack(spacing: 8) {
+                                if fanned {
+                                    Image(systemName: "envelope.fill")
+                                        .font(.subheadline.weight(.semibold))
+                                        .frame(width: 24, height: 24)
+                                } else {
+                                    if copied {
+                                        Label("Copied", systemImage: "checkmark")
+                                            .font(.subheadline.weight(.semibold))
+                                    } else {
+                                        Text("Invite code")
+                                            .font(.caption)
+                                            .opacity(0.55)
+                                        Text(trip.inviteCode)
+                                            .font(.subheadline.weight(.semibold))
+                                            .tracking(1)
+                                    }
+                                }
+                            }
+                            .foregroundStyle(Theme.ink)
+                            .padding(.horizontal, fanned ? 8 : 14)
+                            .padding(.vertical, 8)
+                            .background(Theme.card, in: Capsule())
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel(fanned ? "Show invite code" : "Copy invite code \(trip.inviteCode)")
+                        .task(id: copied) {
+                            guard copied else { return }
+                            try? await Task.sleep(for: .seconds(1.5))
+                            copied = false
+                        }
                     }
                 }
+                .animation(.smooth(duration: 0.3), value: fanned)
                 .padding(.horizontal)
 
-                if trip.photos.isEmpty {
+                if let who = person.flatMap(trip.member) {
+                    let mine = who.id == store.me?.id
+                    Text(mine ? "Your photos · \(shown.count)" : "\(who.name)'s photos · \(shown.count)")
+                        .font(.subheadline.weight(.semibold))
+                        .padding(.horizontal)
+                }
+
+                if let who = person.flatMap(trip.member), shown.isEmpty {
+                    ContentUnavailableView(
+                        who.id == store.me?.id ? "Nothing from you yet" : "Nothing from \(who.name) yet",
+                        systemImage: "person.crop.rectangle.stack",
+                        description: Text("Photos added to this trip will show up here.")
+                    )
+                    .padding(.top, 40)
+                } else if trip.photos.isEmpty {
                     ContentUnavailableView(
                         "No photos yet",
                         systemImage: "photo.on.rectangle",
@@ -442,5 +502,9 @@ struct AlbumView: View {
         // Room for the + button in the bottom-right corner.
         .contentMargins(.bottom, 80, for: .scrollContent)
         .sheet(item: $viewing) { PhotoViewer(photos: days.flatMap(\.photos), startingAt: $0, trip: trip) }
+        // If the picked person leaves the trip, go back to everyone.
+        .onChange(of: trip.members) { _, members in
+            if let person, !members.contains(where: { $0.id == person }) { self.person = nil }
+        }
     }
 }
