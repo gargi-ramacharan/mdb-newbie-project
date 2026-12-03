@@ -33,40 +33,79 @@ struct OnboardingView: View {
         return !creating || (password.count >= Self.minimumPassword && !trimmedName.isEmpty)
     }
 
+    @State private var showingSignIn = false
+    /// How tall the form is, so the sheet comes up just tall enough to hold it.
+    @State private var formHeight: CGFloat = 560
+
     var body: some View {
         GeometryReader { screen in
-            // Short phones (iPhone SE, mini) get a smaller logo and fewer postcards, so the form
-            // still fits; on any phone the screen scrolls when the keyboard is up.
-            let compact = screen.size.height < 760
-            ScrollView {
-                VStack(spacing: 0) {
-                    header(compact: compact)
-                    // Postcards fill whatever room is left above the form card. The shortest
-                    // phones (iPhone SE) don't have room for them.
-                    if screen.size.height >= 700 {
-                        PlaceCarousel()
-                            .frame(minHeight: 130, maxHeight: 380)
-                            .padding(.top, 12)
-                            .padding(.bottom, -36)
-                    } else {
-                        Spacer(minLength: 20)
-                    }
-                    card(compact: compact)
-                }
-                .frame(minHeight: screen.size.height)
-            }
-            .scrollBounceBehavior(.basedOnSize)
-            .scrollDismissesKeyboard(.interactively)
-        }
-        // Ink behind the logo; white at the bottom, so the card runs on under the home indicator.
-        .background {
+            let small = screen.size.height < 700
             VStack(spacing: 0) {
-                Theme.ink
-                Theme.thermal.frame(height: 120)
+                header(compact: small)
+                // Just the postcards at first. While signing in they shrink into a strip that
+                // stays visible above the sheet.
+                PlaceCarousel(compact: showingSignIn)
+                    .frame(maxHeight: showingSignIn ? 150 : 460)
+                    .padding(.top, showingSignIn ? 8 : 20)
+                if showingSignIn {
+                    Spacer(minLength: 0)
+                } else {
+                    Spacer(minLength: 12)
+                    landingFooter
+                }
             }
-            .ignoresSafeArea()
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+            .animation(.smooth(duration: 0.45), value: showingSignIn)
+        }
+        .background(Theme.ink.ignoresSafeArea())
+        .sheet(isPresented: $showingSignIn, onDismiss: { focus = nil }) {
+            signInSheet
         }
         .sheet(isPresented: $showingCredits) { PhotoCreditsView() }
+        .onChange(of: creating) { problem = nil }
+        .onChange(of: email) { problem = nil }
+        .onChange(of: password) { problem = nil }
+    }
+
+    /// The big button at the bottom of the welcome screen.
+    private var landingFooter: some View {
+        VStack(spacing: 10) {
+            Button {
+                withAnimation(.smooth(duration: 0.45)) { showingSignIn = true }
+            } label: {
+                Text(store.hasBackend ? "Sign in" : "Get started")
+                    .font(Theme.title(22))
+                    .tracking(-0.4)
+                    .foregroundStyle(Theme.ink)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 60)
+                    .background(Theme.thermal, in: Capsule())
+                    .shadow(color: .black.opacity(0.4), radius: 12, y: 6)
+            }
+            .buttonStyle(PressScale())
+            // The postcards' licenses ask for their photographers to be named.
+            Button("Photo credits") { showingCredits = true }
+                .font(.caption2.weight(.medium))
+                .foregroundStyle(Theme.thermal.opacity(0.5))
+        }
+        .frame(maxWidth: 520)
+        .padding(.horizontal, 28)
+        .padding(.bottom, 12)
+        .transition(.opacity.combined(with: .move(edge: .bottom)))
+    }
+
+    /// The form, in a sheet that can be pulled up for more room or swiped down to dismiss.
+    private var signInSheet: some View {
+        ScrollView {
+            card(compact: false)
+                .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { formHeight = $0 }
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .scrollDismissesKeyboard(.interactively)
+        .presentationDetents([.height(formHeight), .large])
+        .presentationDragIndicator(.visible)
+        .presentationCornerRadius(32)
+        .presentationBackground(Theme.thermal)
         .alert("What should friends call you?", isPresented: $askingGuestName) {
             TextField("First and last name", text: $guestName)
                 .textContentType(.name)
@@ -76,9 +115,6 @@ struct OnboardingView: View {
         } message: {
             Text("Without an account, you can't get back into your trips after signing out.")
         }
-        .onChange(of: creating) { problem = nil }
-        .onChange(of: email) { problem = nil }
-        .onChange(of: password) { problem = nil }
     }
 
     private func header(compact: Bool) -> some View {
@@ -88,11 +124,9 @@ struct OnboardingView: View {
                 .font(compact ? .headline : .title3)
                 .foregroundStyle(Theme.thermal.opacity(0.85))
                 .fixedSize(horizontal: false, vertical: true)
-            // The postcards' licenses ask for their photographers to be named.
-            Button("Photo credits") { showingCredits = true }
-                .font(.caption2.weight(.medium))
-                .foregroundStyle(Theme.thermal.opacity(0.5))
-                .frame(maxWidth: .infinity, alignment: .trailing)
+                .opacity(showingSignIn ? 0 : 1)
+                .frame(maxHeight: showingSignIn ? 0 : nil, alignment: .top)
+                .clipped()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 28)
@@ -112,14 +146,9 @@ struct OnboardingView: View {
         .tint(Theme.ink)
         .frame(maxWidth: 520)
         .padding(.horizontal, 28)
-        .padding(.top, compact ? 24 : 30)
-        .padding(.bottom, 12)
+        .padding(.top, compact ? 28 : 36)
+        .padding(.bottom, 24)
         .frame(maxWidth: .infinity)
-        .background {
-            UnevenRoundedRectangle(topLeadingRadius: 32, topTrailingRadius: 32, style: .continuous)
-                .fill(Theme.thermal)
-                .ignoresSafeArea(edges: .bottom)
-        }
     }
 
     // MARK: With a backend: email first

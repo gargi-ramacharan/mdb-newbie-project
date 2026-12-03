@@ -5,17 +5,36 @@ import SwiftUI
 struct PlaceCarousel: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    /// Points per second: slow enough to read as drifting, not scrolling.
-    private static let speed: Double = 16
+    /// Tall postcards while the welcome screen is just the carousel; short, wide ones in the
+    /// strip that stays visible above the sign-in sheet.
+    var compact = false
+
+    /// Points per second for a card of `referenceWidth`: slow enough to read as drifting.
+    private static let speed: Double = 18
+    private static let referenceWidth: CGFloat = 220
     private static let spacing: CGFloat = 14
+
+    // The row drifts by itself, and can be dragged. While a finger is down the drift waits.
+    // Everything is a share of the loop (not points) so resizing the cards doesn't make it jump.
+    @State private var userShift: Double = 0
+    @State private var dragPoints: CGFloat = 0
+    @State private var pausedSince: Date?
+    @State private var pausedTotal: TimeInterval = 0
 
     var body: some View {
         GeometryReader { geo in
             let height = geo.size.height
-            let size = CGSize(width: (height * 0.74).rounded(), height: height)
+            // Tall cards are 3:4. Short ones are wide enough for the longest place name on any phone.
+            let width = compact ? max(height * 0.74, geo.size.width * 0.62) : height * 0.74
+            let size = CGSize(width: min(width, geo.size.width * 0.8).rounded(), height: height)
             let loop = CGFloat(PlacePhoto.all.count) * (size.width + Self.spacing)
-            TimelineView(.animation(paused: reduceMotion)) { context in
-                let travelled = CGFloat(context.date.timeIntervalSinceReferenceDate * Self.speed)
+            let referenceLoop = Double(PlacePhoto.all.count) * Double(Self.referenceWidth + Self.spacing)
+            TimelineView(.animation(paused: reduceMotion && pausedSince == nil)) { context in
+                let now = pausedSince ?? context.date
+                let drift = reduceMotion ? 0
+                    : (now.timeIntervalSinceReferenceDate - pausedTotal) * Self.speed / referenceLoop
+                let position = drift - userShift - Double(dragPoints / loop)
+                let progress = position - position.rounded(.down)
                 HStack(spacing: Self.spacing) {
                     // Drawn twice end to end so the row loops without a seam.
                     ForEach(0..<2, id: \.self) { _ in
@@ -24,9 +43,23 @@ struct PlaceCarousel: View {
                         }
                     }
                 }
-                .offset(x: -travelled.truncatingRemainder(dividingBy: loop))
+                .offset(x: -CGFloat(progress) * loop)
             }
             .frame(width: geo.size.width, height: height, alignment: .leading)
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 6)
+                    .onChanged { value in
+                        if pausedSince == nil { pausedSince = Date() }
+                        dragPoints = value.translation.width
+                    }
+                    .onEnded { value in
+                        userShift += Double(value.translation.width / loop)
+                        dragPoints = 0
+                        if let since = pausedSince { pausedTotal += Date().timeIntervalSince(since) }
+                        pausedSince = nil
+                    }
+            )
         }
         // Room for the tilted cards' corners.
         .padding(.vertical, 12)
@@ -53,15 +86,20 @@ private struct Postcard: View {
             .overlay(alignment: .topLeading) {
                 VStack(alignment: .leading, spacing: 2) {
                     Text(place.country.uppercased())
-                        .font(.custom("Futura-Medium", size: 11))
+                        .font(.custom("Futura-Medium", size: 11, relativeTo: .caption2))
                         .tracking(1.6)
-                        .opacity(0.85)
-                    Text(place.name)
-                        .font(.custom("Futura-Bold", size: 22))
-                        .tracking(-0.6)
                         .lineLimit(1)
                         .minimumScaleFactor(0.7)
+                        .opacity(0.85)
+                    // Wraps to a second line and shrinks a little rather than ever being cut off.
+                    Text(place.name)
+                        .font(.custom("Futura-Bold", size: 22, relativeTo: .title3))
+                        .tracking(-0.6)
+                        .lineLimit(2)
+                        .minimumScaleFactor(0.6)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(width: size.width - 28, alignment: .leading)
                 .foregroundStyle(.white)
                 .padding(14)
             }
