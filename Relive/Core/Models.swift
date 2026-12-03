@@ -206,6 +206,9 @@ struct AppData: Codable, Sendable {
     /// Ids of trips other people shared with you that you left. Optional so files saved
     /// before leaving existed still load.
     var leftSharedTrips: Set<UUID>?
+    /// Photos you added to trips other people shared with you, by trip id. Those trips are
+    /// rebuilt on every launch, so what you add is kept here. Optional for older saved files.
+    var sharedTripPhotos: [UUID: [TripPhoto]]?
     /// True once this account is signed in with Apple (optional for older saved files).
     var signedInWithApple: Bool?
     /// True once this account is signed in with Google (optional for older saved files).

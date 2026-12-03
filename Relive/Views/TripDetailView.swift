@@ -63,9 +63,9 @@ struct TripDetailView: View {
             // The hero runs up under the status and navigation bars, so the tabs sit right below it.
             .ignoresSafeArea(edges: .top)
             .overlay(alignment: .bottomTrailing) {
-                // Add any photo from your library, whatever its date or place. Album tab only,
-                // so it doesn't sit over the map or the receipt.
-                if sharer == nil && tab == .album {
+                // Add any photo from your library, whatever its date or place, on any trip (yours,
+                // shared with you, over or not). Album tab only, so it doesn't sit over the map.
+                if tab == .album {
                     PhotosPicker(selection: $picked, matching: .images, photoLibrary: .shared()) {
                         AddPhotosLabel()
                     }

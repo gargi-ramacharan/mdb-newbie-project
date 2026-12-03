@@ -74,10 +74,15 @@ final class TripStore {
     /// they are rebuilt from seed data on every launch; only which ones you left is saved.
     private let allSharedTrips = SeedData.sharedTrips()
 
-    /// Trips other people have shared with you that you haven't left. View-only.
+    /// Trips other people have shared with you that you haven't left, with any photos you added.
     var sharedTrips: [Trip] {
         let left = data.leftSharedTrips ?? []
-        return allSharedTrips.filter { !left.contains($0.id) }
+        let added = data.sharedTripPhotos ?? [:]
+        return allSharedTrips.filter { !left.contains($0.id) }.map { trip in
+            var trip = trip
+            trip.photos += added[trip.id] ?? []
+            return trip
+        }
     }
 
     /// Newest trip first.
@@ -184,6 +189,7 @@ final class TripStore {
         data.trips.removeAll(where: \.isDemo)
         data.trips.append(SeedData.demoTrip(me: me))
         data.leftSharedTrips = nil
+        data.sharedTripPhotos = nil
         save()
     }
 
@@ -235,7 +241,14 @@ final class TripStore {
     /// Ends a review: `added` joins the album, `skipped` is remembered so it isn't suggested again.
     /// Added photos start uploading right away.
     func finishReview(tripID: UUID, added: [TripPhoto], skipped: [TripPhoto]) {
-        guard let index = data.trips.firstIndex(where: { $0.id == tripID }) else { return }
+        guard let index = data.trips.firstIndex(where: { $0.id == tripID }) else {
+            // A trip someone shared with you: your photos are kept on this phone only.
+            if allSharedTrips.contains(where: { $0.id == tripID }) {
+                data.sharedTripPhotos = (data.sharedTripPhotos ?? [:]).merging([tripID: added]) { $0 + $1 }
+                save()
+            }
+            return
+        }
         data.trips[index].photos.append(contentsOf: added)
         data.trips[index].skipped.formUnion(skipped.map(\.ref))
         data.trips[index].skipped.subtract(added.map(\.ref))
@@ -451,6 +464,7 @@ final class TripStore {
             data.trips.removeAll { $0.id == id }
         } else if allSharedTrips.contains(where: { $0.id == id }) {
             data.leftSharedTrips = (data.leftSharedTrips ?? []).union([id])
+            data.sharedTripPhotos?[id] = nil
         } else {
             return false
         }
